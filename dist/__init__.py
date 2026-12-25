@@ -1,6 +1,6 @@
 """通信抽象：gather / broadcast / all-reduce，带超时。
 
-第一个落地用例来自快照门闸（规格见 `docs/gate.md`）：每 step 一次
+第一个落地用例来自快照门闸（规格见 `docs/design/snapshot-gate.md`）：每 step 一次
 ``all_reduce(MAX)``，归约值把「本地 blocked 原因 + rank」打包成 ``int64`` ——
 任一 rank 阻塞则全体阻塞，裁决因此全局唯一。约定两条：
 
@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Protocol, Sequence
+from collections.abc import Sequence
+from typing import Any, Protocol
 
 from core import CheckpointError
 
@@ -147,7 +148,7 @@ class ThreadedCollective:
         self._obj_call = 0
 
     @classmethod
-    def linked(cls, world_size: int) -> tuple["ThreadedCollective", ...]:
+    def linked(cls, world_size: int) -> tuple[ThreadedCollective, ...]:
         """一次造出同一组的全部 rank 句柄（顺序即 rank 顺序）。"""
         link = _SharedLink(world_size)
         return tuple(cls(rank, world_size, link) for rank in range(world_size))

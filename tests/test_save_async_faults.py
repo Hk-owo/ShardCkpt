@@ -9,9 +9,9 @@ import time
 from pathlib import Path
 
 import pytest
+import sim
 
 import api as ckpt
-import sim
 from saver.config import SaverConfig, SaverDeadError, SaverFaults
 
 DEVICE = "cuda:0"
@@ -160,8 +160,9 @@ def test_crash_loop_fallback_sync(state, tmp_path: Path) -> None:
 
 def _trainer_process_main(root: str, conn) -> None:
     """子进程模拟训练进程：提交慢写盘后上报 worker_pid，等父进程将其 SIGKILL。"""
-    import api as ckpt_api
     import sim as sim_mod
+
+    import api as ckpt_api
     from saver.config import SaverConfig, SaverFaults
 
     state = sim_mod.make_state(step=1)

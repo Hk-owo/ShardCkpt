@@ -16,8 +16,8 @@ import zlib
 
 import numpy as np
 import pytest
-
 import s3_stub
+
 from storage import checksum
 from storage.checksum import (
     CRC_CHUNK_MAX,

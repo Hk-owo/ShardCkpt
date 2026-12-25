@@ -13,9 +13,9 @@ import os
 from pathlib import Path
 
 import pytest
+import sim
 
 import api as ckpt
-import sim
 from async_ import PinnedBufferPool, SnapshotManager, SnapshotState, aligned_allocator
 from commit.local import committed_steps, latest_step
 from storage.local import LocalStorage
@@ -81,7 +81,7 @@ def test_periodic_saves_are_individually_recoverable(state, tmp_path) -> None:
     for step, expected in saved.items():
         report = load_local(root, step=step, device=DEVICE)
         sim.assert_state_matches(host_arrays(report.tensors), expected)
-        assert report.blobs[f"rng/rank_0"] == bytes([step]) * 16
+        assert report.blobs["rng/rank_0"] == bytes([step]) * 16
 
     # 伪训练本身要有效：12 步之后每个张量都和初始状态不同
     assert final.diff(state) == final.names()

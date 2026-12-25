@@ -51,7 +51,7 @@ class Interval:
             raise ValueError(f"interval length must be >= 0, got {self.length}")
 
     @classmethod
-    def of(cls, start: int, end: int) -> "Interval":
+    def of(cls, start: int, end: int) -> Interval:
         """用 ``[start, end)`` 构造。"""
         if end < start:
             raise ValueError(f"interval end {end} < start {start}")
@@ -65,23 +65,23 @@ class Interval:
     def is_empty(self) -> bool:
         return self.length == 0
 
-    def overlaps(self, other: "Interval") -> bool:
+    def overlaps(self, other: Interval) -> bool:
         """是否有交集（共享至少一个元素）。"""
         return self.start < other.end and other.start < self.end
 
-    def intersect(self, other: "Interval") -> "Interval | None":
+    def intersect(self, other: Interval) -> Interval | None:
         start = max(self.start, other.start)
         end = min(self.end, other.end)
         return Interval.of(start, end) if start < end else None
 
-    def contains(self, other: "Interval") -> bool:
+    def contains(self, other: Interval) -> bool:
         return self.start <= other.start and other.end <= self.end
 
-    def touches(self, other: "Interval") -> bool:
+    def touches(self, other: Interval) -> bool:
         """重叠或紧邻；合并后仍是一段连续区间。"""
         return self.start <= other.end and other.start <= self.end
 
-    def merge(self, other: "Interval") -> "Interval":
+    def merge(self, other: Interval) -> Interval:
         if not self.touches(other):
             raise ValueError(f"cannot merge disjoint intervals {self} and {other}")
         return Interval.of(min(self.start, other.start), max(self.end, other.end))
@@ -138,10 +138,10 @@ class Region:
     def slices(self) -> tuple[slice, ...]:
         return tuple(slice(o, o + s) for o, s in zip(self.offsets, self.shape))
 
-    def overlaps(self, other: "Region") -> bool:
+    def overlaps(self, other: Region) -> bool:
         return self.intersect(other) is not None
 
-    def intersect(self, other: "Region") -> "Region | None":
+    def intersect(self, other: Region) -> Region | None:
         """逐维求交：``start = max``、``end = min``，每维都满足 ``start < end`` 才算重叠。"""
         if self.rank != other.rank:
             raise ValueError(f"cannot intersect rank {self.rank} with rank {other.rank}")
@@ -158,7 +158,7 @@ class Region:
             shape.append(end - start)
         return Region(tuple(offsets), tuple(shape))
 
-    def contains(self, other: "Region") -> bool:
+    def contains(self, other: Region) -> bool:
         """``other`` 是否完整落在本区域里（等价于 ``intersect == other``）。"""
         if self.rank != other.rank:
             raise ValueError(f"cannot compare rank {self.rank} with rank {other.rank}")
@@ -169,13 +169,13 @@ class Region:
             )
         )
 
-    def translate(self, by: Shape) -> "Region":
+    def translate(self, by: Shape) -> Region:
         """整体平移（``by`` 可以为负，结果坐标仍需非负）。"""
         if len(by) != self.rank:
             raise ValueError(f"translate rank {len(by)} != region rank {self.rank}")
         return Region(tuple(o + int(d) for o, d in zip(self.offsets, by)), self.shape)
 
-    def relative_to(self, base: Shape) -> "Region":
+    def relative_to(self, base: Shape) -> Region:
         """把坐标换算成相对 ``base`` 原点的坐标，用于「分片内 / 目标内」定位。"""
         if len(base) != self.rank:
             raise ValueError(f"base rank {len(base)} != region rank {self.rank}")

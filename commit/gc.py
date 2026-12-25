@@ -57,10 +57,10 @@ import contextlib
 import re
 import tempfile
 import threading
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable, Iterable, Mapping
 
 from commit.generation import (
     STATUS_FILE,
@@ -645,7 +645,7 @@ def cleanup_stale_multipart_uploads(
     if not callable(list_fn) or not callable(abort_fn):
         return ()
 
-    current_time = now if now is not None else datetime.now(timezone.utc)
+    current_time = now if now is not None else datetime.now(UTC)
     doomed_steps = {int(s) for s in stale_steps}
     doomed_gens = {
         int(s): {str(g) for g in gens} for s, gens in (stale_generations or {}).items()
@@ -675,7 +675,7 @@ def cleanup_stale_multipart_uploads(
         if reason is None:
             initiated = upload.initiated
             if initiated.tzinfo is None:
-                initiated = initiated.replace(tzinfo=timezone.utc)
+                initiated = initiated.replace(tzinfo=UTC)
             if (current_time - initiated).total_seconds() >= max_age_seconds:
                 reason = "mpu_timeout"
         if reason is None:
@@ -1133,7 +1133,7 @@ class GcWorker:
         del self.reports[: -self.history]
         return report
 
-    def start(self) -> "GcWorker":
+    def start(self) -> GcWorker:
         if self._thread is not None:
             raise RuntimeError("GcWorker already started")
         self._stop.clear()
@@ -1148,7 +1148,7 @@ class GcWorker:
         if thread is not None:
             thread.join(timeout)
 
-    def __enter__(self) -> "GcWorker":
+    def __enter__(self) -> GcWorker:
         return self.start()
 
     def __exit__(self, *exc_info: object) -> bool:

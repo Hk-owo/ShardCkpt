@@ -44,7 +44,7 @@ class CheckpointData:
     def items(self):
         return self._tensors.items()
 
-    def to(self, device: "str | Device") -> "CheckpointData":
+    def to(self, device: str | Device) -> CheckpointData:
         """把所有张量迁移到目标设备。"""
         target = Device.parse(device)
         return CheckpointData(

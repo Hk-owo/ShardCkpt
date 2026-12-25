@@ -16,8 +16,8 @@
 from __future__ import annotations
 
 import zlib
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Callable, Iterable, Mapping, Sequence
 
 from core import PlanError
 from core.index import BlobMeta, CheckpointIndex, ShardMeta, TensorMeta
@@ -405,8 +405,8 @@ def _order(source: ShardSource) -> tuple[str, int, int]:
 
 
 def _with_offsets(
-    entry: "WriteItem | BlobItem", byte_offset: int, padding: int
-) -> "WriteItem | BlobItem":
+    entry: WriteItem | BlobItem, byte_offset: int, padding: int
+) -> WriteItem | BlobItem:
     if isinstance(entry, WriteItem):
         return WriteItem(
             fqn=entry.fqn,

@@ -13,7 +13,7 @@
 4. **裁决必须全局唯一**：本 rank 的在途代数与池空闲块只是**输入**，裁决由一次
    ``all_reduce(MAX)`` 得出 —— 任一 rank 阻塞则全体 ``SKIP`` / ``FORCE_WAIT``。
    同一个 step 上「rank 0 跳过、rank 1 开写」会让版本残缺（各 rank 分片凑不齐），
-   而一旦保存路径里接入 collective，一边进一边不进就是死锁。规格见 ``docs/gate.md``。
+   而一旦保存路径里接入 collective，一边进一边不进就是死锁。规格见 ``docs/design/snapshot-gate.md``。
 
 ``_skipped_streak`` 的写点收敛在 ``trigger()`` 一处（提交成功只记一个待清零标志），
 所有写都发生在集体通信的同侧，各 rank 的 streak 才会同步演进。
@@ -25,8 +25,9 @@
 from __future__ import annotations
 
 import enum
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Callable, Protocol, Sequence
+from typing import Protocol
 
 from core import CheckpointError
 
@@ -91,7 +92,7 @@ class Snapshot:
     nbytes: int
     buffer: object
     pool: BufferPool = field(repr=False)
-    on_change: Callable[["Snapshot"], None] = field(repr=False)
+    on_change: Callable[[Snapshot], None] = field(repr=False)
     state: SnapshotState = SnapshotState.SNAPSHOTTING
     reason: str = ""
     cleaned: bool = False

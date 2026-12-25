@@ -109,11 +109,9 @@ class LocalFile {
   LocalFile(const LocalFile&) = delete;
   LocalFile& operator=(const LocalFile&) = delete;
 
-  static Status OpenRead(std::string_view path, const LocalFileOptions& options,
-                         LocalFile** out);
+  static Status OpenRead(std::string_view path, const LocalFileOptions& options, LocalFile** out);
   // O_WRONLY|O_CREAT|O_TRUNC，direct_io 时再加 O_DIRECT。
-  static Status OpenWrite(std::string_view path, const LocalFileOptions& options,
-                          LocalFile** out);
+  static Status OpenWrite(std::string_view path, const LocalFileOptions& options, LocalFile** out);
 
   int fd() const;
 

@@ -18,9 +18,9 @@ import signal
 from pathlib import Path
 
 import pytest
+import sim
 
 import api as ckpt
-import sim
 from async_ import PinnedBufferPool, aligned_allocator
 from commit.local import COMMIT_FILE, latest_step
 from core import CheckpointError, ChecksumError, FormatError, PlanError
@@ -159,7 +159,7 @@ def test_resaving_a_committed_step_crashes_fail_closed(
 
     两种情况下 ``COMMIT`` 都还在，所以 ``latest_step()`` 仍指向 1 —— 「选版本」这一层
     看不出异常，是校验把它挡下的。远端不受这一条影响：``gen_*`` 前缀隔离，重存永远
-    落在新代下（``docs/generation.md`` §8）。
+    落在新代下（``docs/design/generation-and-fence.md`` §8）。
     """
     root, committed = saved
     version = version_dir(root, 1)

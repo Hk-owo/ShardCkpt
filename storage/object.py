@@ -40,10 +40,11 @@ import errno
 import os
 import tempfile
 import uuid
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any
 from urllib.parse import urlparse
 
 import boto3
@@ -181,7 +182,7 @@ class S3Config:
         object.__setattr__(self, "prefix", self.prefix.strip("/"))
 
     @classmethod
-    def from_url(cls, url: str, **overrides: object) -> "S3Config":
+    def from_url(cls, url: str, **overrides: object) -> S3Config:
         """解析 ``s3://bucket/prefix``。"""
         parsed = urlparse(url)
         if parsed.scheme != "s3":
@@ -195,7 +196,7 @@ class S3Config:
         return f"s3://{self.bucket}/{self.prefix}" if self.prefix else f"s3://{self.bucket}"
 
 
-def _make_client(config: S3Config) -> "S3Client":
+def _make_client(config: S3Config) -> S3Client:
     """按配置创建 boto3 S3 client。"""
     checksum_on = config.checksum_algorithm is not None
     kwargs: dict[str, object] = {
@@ -303,7 +304,7 @@ def _is_conditional_conflict(exc: ClientError) -> bool:
     """409 ``ConditionalRequestConflict``：条件写与并发删除撞上。
 
     普通 PUT 可以直接重试；**multipart 必须重新 ``CreateMultipartUpload``** ——
-    服务端已经把这次上传判死（``docs/generation.md`` 的失败模式矩阵）。
+    服务端已经把这次上传判死（``docs/design/generation-and-fence.md`` 的失败模式矩阵）。
     """
     error = exc.response.get("Error", {})
     code = str(error.get("Code", ""))
@@ -348,13 +349,13 @@ class S3Storage(StorageBackend):
     ``key`` 参数一律是相对 prefix 的路径；对外接口与 fs 后端保持一致。
     """
 
-    def __init__(self, config: S3Config, *, client: "S3Client | None" = None) -> None:
+    def __init__(self, config: S3Config, *, client: S3Client | None = None) -> None:
         self._config = config
         self._client = client if client is not None else _make_client(config)
         self._probe: ConditionalProbe | None = None
 
     @classmethod
-    def from_url(cls, url: str, **overrides: object) -> "S3Storage":
+    def from_url(cls, url: str, **overrides: object) -> S3Storage:
         return cls(S3Config.from_url(url, **overrides))
 
     @property
@@ -362,7 +363,7 @@ class S3Storage(StorageBackend):
         return self._config
 
     @property
-    def client(self) -> "S3Client":
+    def client(self) -> S3Client:
         return self._client
 
     @property
@@ -472,7 +473,7 @@ class S3Storage(StorageBackend):
     def write_file(
         self,
         key: str,
-        path: "str | Path",
+        path: str | Path,
         *,
         if_none_match: bool = False,
         if_match: str | None = None,
@@ -975,7 +976,7 @@ class S3Storage(StorageBackend):
             raise StorageError(f"{full_prefix}: {exc}") from exc
         return sorted(keys)
 
-    def list_multipart_uploads(self, prefix: str = "") -> list["MultipartUploadInfo"]:
+    def list_multipart_uploads(self, prefix: str = "") -> list[MultipartUploadInfo]:
         """列举当前前缀下尚未合并的分片上传任务（R16a 清理孤儿 MPU 用）。"""
         full_prefix = self._config.prefix
         if prefix:
@@ -994,9 +995,9 @@ class S3Storage(StorageBackend):
                             initiated.replace("Z", "+00:00")
                         )
                     elif isinstance(initiated, datetime) and initiated.tzinfo is None:
-                        initiated = initiated.replace(tzinfo=timezone.utc)
+                        initiated = initiated.replace(tzinfo=UTC)
                     elif not isinstance(initiated, datetime):
-                        initiated = datetime.now(timezone.utc)
+                        initiated = datetime.now(UTC)
                     uploads.append(
                         MultipartUploadInfo(
                             key=self._relative(item["Key"]),

@@ -15,9 +15,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import sim
 
 import api as ckpt
-import sim
 from storage.local_load import load_local
 
 pytestmark = pytest.mark.workload

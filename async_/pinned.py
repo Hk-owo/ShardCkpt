@@ -24,8 +24,8 @@ from __future__ import annotations
 import os
 import threading
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Callable
 
 import numpy as np
 
@@ -61,7 +61,7 @@ class PinnedBuffer:
 
     __slots__ = ("_array", "_view", "_pool", "capacity", "requested", "pinned", "_released")
 
-    def __init__(self, array: np.ndarray, requested: int, pool: "PinnedBufferPool") -> None:
+    def __init__(self, array: np.ndarray, requested: int, pool: PinnedBufferPool) -> None:
         self._array = array
         self._view = memoryview(array)
         self._pool = pool
@@ -98,7 +98,7 @@ class PinnedBuffer:
     def release(self) -> None:
         self._pool.release(self)
 
-    def __enter__(self) -> "PinnedBuffer":
+    def __enter__(self) -> PinnedBuffer:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:
@@ -263,7 +263,7 @@ class PinnedBufferPool(BufferPool):
             self._free.clear()
             self._cond.notify_all()
 
-    def __enter__(self) -> "PinnedBufferPool":
+    def __enter__(self) -> PinnedBufferPool:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:

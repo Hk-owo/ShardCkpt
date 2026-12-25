@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-
 import s3_stub
+
 import storage.object as storage_object
 from storage.base import ObjectNotFoundError, StorageError
 from storage.object import MIN_PART_SIZE, S3Config, S3Storage

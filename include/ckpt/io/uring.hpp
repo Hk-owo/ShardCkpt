@@ -35,8 +35,7 @@ class Ring {
   bool valid() const { return impl_ != nullptr; }
 
   // 填 SQE，不提交。user_data 会在对应的 Completion 里原样带回。
-  Status PrepRead(int fd, void* dst, unsigned len, std::uint64_t offset,
-                  std::uint64_t user_data);
+  Status PrepRead(int fd, void* dst, unsigned len, std::uint64_t offset, std::uint64_t user_data);
   Status PrepWrite(int fd, const void* src, unsigned len, std::uint64_t offset,
                    std::uint64_t user_data);
   Status PrepFsync(int fd, bool datasync, std::uint64_t user_data);

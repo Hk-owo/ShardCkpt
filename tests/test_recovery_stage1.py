@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import multiprocessing
 import os
 import signal
@@ -11,24 +10,23 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
-import api as ckpt
 import s3_stub
 import sim
+
+import api as ckpt
 from async_ import Tensor, get_backend
 from commit.local import COMMIT_FILE, CommitRecord, version_key, write_commit, write_metadata
 from core import ChecksumError, FormatError
 from core.index import META_FILE, BlobMeta, CheckpointIndex
 from core.metadata import CPU
-from storage.base import ObjectNotFoundError, StorageError
+from storage.base import StorageError
 from storage.local import LocalStorage
 from storage.object import S3Config, S3Storage
 from storage.upload import (
-    RankCommit,
     STAGING_DIR_PREFIX,
     STAGING_LOCK_FILE,
+    RankCommit,
     _acquire_staging_dir,
-    _release_staging_dir,
     cleanup_stale_staging_dirs,
     data_key,
     index_key,

@@ -1,0 +1,45 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+exclude = [
+    ".git",
+    ".idea",
+    ".pytest_cache",
+    ".reasonix",
+    ".venv",
+    "build",
+    "__pycache__",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # Pyflakes
+    "W",   # pycodestyle warnings
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+]
+ignore = [
+    "E501",   # 行宽放宽：中文注释与长报错消息不强行折行
+    "B905",   # zip() 存在有意不等长切片配对（如相邻元素对）
+    "UP042",  # 保持 (str, enum.Enum) 的既有 __str__ 行为不变
+]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "adapters",
+    "api",
+    "async_",
+    "commit",
+    "core",
+    "dist",
+    "native",
+    "planner",
+    "saver",
+    "storage",
+    "tiers",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B017"]

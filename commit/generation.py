@@ -8,7 +8,7 @@
 对象后，``acquire`` 与 ``commit`` 共享同一份 ``ETag``：新代一抢走写权，旧代提交时的
 ``If-Match`` 在服务端原子层必然 412 失败，**不存在跨 key 并发窗口**。
 
-四条不变量（``docs/generation.md`` 有完整规格与失败模式矩阵）：
+四条不变量（``docs/design/generation-and-fence.md`` 有完整规格与失败模式矩阵）：
 
 1. **物理隔离**：不同代的产物落在不同 key（``step_N/<gen>/rank_r/...``），
    重试永不改写已提交版本的对象；
@@ -35,8 +35,8 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Mapping, Sequence
 
 from commit.local import version_key
 from core import CheckpointError, FormatError
@@ -93,16 +93,16 @@ class Generation:
     def __str__(self) -> str:  # pragma: no cover - 调试用
         return self.id
 
-    def next(self, *, writer: str | None = None) -> "Generation":
+    def next(self, *, writer: str | None = None) -> Generation:
         """同一 step 的下一代。"""
         return Generation(step=self.step, seq=self.seq + 1, writer=writer or new_writer())
 
     @classmethod
-    def new(cls, step: int, seq: int, *, writer: str | None = None) -> "Generation":
+    def new(cls, step: int, seq: int, *, writer: str | None = None) -> Generation:
         return cls(step=step, seq=seq, writer=writer or new_writer())
 
     @classmethod
-    def parse(cls, text: str, *, step: int) -> "Generation":
+    def parse(cls, text: str, *, step: int) -> Generation:
         m = _GENERATION_RE.match(text.strip())
         if not m:
             raise FormatError(f"invalid generation id {text!r}; expected 'gen_0007-1f3a9c2b'")
@@ -160,7 +160,7 @@ class CommittedState:
         }
 
     @classmethod
-    def from_dict(cls, data: object, *, step: int) -> "CommittedState":
+    def from_dict(cls, data: object, *, step: int) -> CommittedState:
         if not isinstance(data, dict):
             raise FormatError(
                 f"STATUS.committed must be a JSON object, got {type(data).__name__}"
@@ -245,7 +245,7 @@ class StepStatus:
             return "committed"
         return "open"
 
-    def with_committed(self, committed: CommittedState) -> "StepStatus":
+    def with_committed(self, committed: CommittedState) -> StepStatus:
         return replace(self, committed=committed)
 
     def dumps(self) -> str:
@@ -267,7 +267,7 @@ class StepStatus:
         )
 
     @classmethod
-    def loads(cls, text: str, *, etag: str = "") -> "StepStatus":
+    def loads(cls, text: str, *, etag: str = "") -> StepStatus:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
@@ -404,7 +404,7 @@ def acquire_generation(
     raise FencedError(
         f"step {step}: {retries} 次 CAS 内没拿到写权"
         f"（最后一次 {outcome.value if outcome else '未执行'}）；"
-        "并发写者过多，或端点没有原子执行条件写（见 docs/generation.md 的端点探针）"
+        "并发写者过多，或端点没有原子执行条件写（见 docs/design/generation-and-fence.md 的端点探针）"
     )
 
 
@@ -486,7 +486,7 @@ def resolve_generation(
     return acquire_generation(storage, step, ranks=ranks or (0,), writer=writer)
 
 
-def as_generation(spec: "Generation | str | None", *, step: int) -> "Generation | None":
+def as_generation(spec: Generation | str | None, *, step: int) -> Generation | None:
     """把外部传进来的「代际」统一成 :class:`Generation`。"""
     if spec is None:
         return None

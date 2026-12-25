@@ -1,0 +1,85 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: "zh-CN"
+early_access: false
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+
+  path_filters:
+    - "!build/**"
+    - "!.venv/**"
+    - "!tests/fixtures/data/**"
+    - "!docs/archive/**"
+
+  path_instructions:
+    - path: "{core,planner,adapters}/**"
+      instructions: |
+        重点审查数据模型、规划器与框架适配的不变量：
+        1. `core/` 与 `planner/` 必须保持纯函数、零 IO、零网络、零 PyTorch 依赖；`adapters/dtensor.py` 禁止直接 `import torch`。
+        2. 核对 N 维矩形求交、一维展平切分（`Interval`）边界条件与两层覆盖校验（单 rank `complete=False` / 全局 `complete=True`）。
+        3. 若修改保存计划，确保 `planner="local"` 与 `planner="gathered"` 产出的文件布局逐字节一致。
+
+    - path: "{commit,storage}/**"
+      instructions: |
+        重点审查一致性协议、完整性校验与安全删除顺序：
+        1. 提交顺序必须严格遵守数据 → `.metadata` → 提交点（L1/L2/L3）；删除顺序必须严格镜像（先删 `STATUS`/提交点，再删数据）。
+        2. 远端写路径必须走单点 `step_N/STATUS` CAS（`If-None-Match` / `If-Match`），严禁引入跨 key 并发提交窗口或无条件写降级。
+        3. 校验失败、端点不支持条件写、远端不可达或 `STATUS` 损坏时必须 fail-closed（报错或跳过），绝不静默返回未校验数据或盲删目录。
+        4. 检查 GC 是否严格遵守 `run_id` 边界与三类动态保护集（落盘中 / 上传中 / 恢复读取中）。
+
+    - path: "{saver,async_,dist}/**"
+      instructions: |
+        重点审查异步保存三层隔离、并发安全与集体通信一致性：
+        1. 训练进程同步段禁止出现磁盘 IO、远端网络调用、对齐空隙清零与 `blobs` 填充；`SnapshotManager` 与共享块归还必须在训练侧 `_reconcile` 串行推进。
+        2. `SnapshotManager.trigger()` 的 `all_reduce(MAX)` 必须无条件在所有 rank 同序执行，`FORCE_WAIT` 重试循环留在 collective 内，超时必须 fail-closed。
+        3. 存储子进程与节点通信层禁止触碰 CUDA；检查 `memfd` 4096 对齐、`PR_SET_PDEATHSIG` 防孤儿、看门狗超时重启以及 `INVALIDATE_EVENT` 并发竞态。
+
+    - path: "{include,src,bindings}/**"
+      instructions: |
+        重点审查 C++20 内核与 pybind11 绑定的内存安全与系统调用边界：
+        1. `ckpt_core` 禁止抛 C++ 异常，所有错误必须通过 `ckpt::Status` 返回；短读一律报 `kIoError`。
+        2. `O_DIRECT` 写路径必须显式校验指针地址、文件偏移、长度对齐；`io_uring` 保持单线程归属检查。
+        3. `bindings/python.cpp` 必须在阻塞 IO 期间释放 GIL（`py::gil_scoped_release`），并确保异步零拷贝写入的 Python buffer 在 `sync()` 前保持 keepalive。
+
+    - path: "docs/**"
+      instructions: |
+        审查设计文档与 ADR 的准确性：
+        1. 确认文档描述与当前代码实现一致，无过时路径或悬空相对链接。
+        2. 若 PR 引入重大架构决策（如更改持久化格式、一致性协议或通信拓扑），提示是否需要在 `docs/adr/` 补充或更新对应 ADR。
+
+    - path: "tests/**"
+      instructions: |
+        审查测试质量与确定性：
+        1. 仿真与故障注入测试必须使用固定 seed/step 保持确定性，禁止依赖脆弱的墙钟耗时阈值断言。
+        2. 确认测试退出前正确回收后台线程/子进程、pinned buffer 池与临时资源。
+        3. 修改 `tests/test_architecture_ast.py` 时，严禁无故放宽架构分层或三层隔离白名单；若确需调整边界，须同步更新对应设计与 ADR。
+
+  tools:
+    ruff:
+      enabled: true
+    cppcheck:
+      enabled: true
+    markdownlint:
+      enabled: true
+    actionlint:
+      enabled: true
+    yamllint:
+      enabled: true
+    github-checks:
+      enabled: true
+      timeout_ms: 90000
+
+chat:
+  auto_reply: true

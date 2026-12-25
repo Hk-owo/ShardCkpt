@@ -28,8 +28,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Mapping
 
 from core import FormatError
 from core.index import META_FILE, CheckpointIndex
@@ -102,7 +102,7 @@ class CommitRecord:
         step: int,
         metadata: bytes | bytearray | memoryview,
         files: Mapping[str, int] | None = None,
-    ) -> "CommitRecord":
+    ) -> CommitRecord:
         """从 ``.metadata`` 的原始字节造提交记录：长度与 CRC-32C 一起记下。
 
         写侧只该走这条路：:func:`write_metadata` 把写下去的 payload 原样返回，这里
@@ -136,7 +136,7 @@ class CommitRecord:
         )
 
     @classmethod
-    def loads(cls, text: str) -> "CommitRecord":
+    def loads(cls, text: str) -> CommitRecord:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
@@ -254,7 +254,7 @@ class LocalGenerationMarker:
         return json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False)
 
     @classmethod
-    def loads(cls, text: str) -> "LocalGenerationMarker":
+    def loads(cls, text: str) -> LocalGenerationMarker:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:

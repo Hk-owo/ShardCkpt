@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from core.index import CheckpointIndex, ShardMeta, TensorMeta
 from planner.load_plan import CopySpan, ReadItem
 from storage.crc_io import crc_io_ranges, crc_read_units

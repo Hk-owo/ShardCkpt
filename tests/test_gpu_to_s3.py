@@ -8,9 +8,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import s3_stub
 
 import api as ckpt
-import s3_stub
 from async_ import copy_to_host, get_backend
 from storage.object import S3Config, S3Storage
 

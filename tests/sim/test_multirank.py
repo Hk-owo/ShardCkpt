@@ -14,8 +14,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import pytest
-
 import sim
+
 from commit.local import committed_steps, latest_step
 from core import PlanError
 from core.index import META_FILE, CheckpointIndex

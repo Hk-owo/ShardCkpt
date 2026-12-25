@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import numpy as np
 import pytest
+import s3_stub
+import sim
 
 import api as ckpt
 import dist
-import s3_stub
-import sim
-from commit.gc import collect, cleanup_stale_multipart_uploads
+from commit.gc import cleanup_stale_multipart_uploads, collect
 from commit.local import GENERATION_FILE, read_local_generation, version_key, write_local_generation
 from core import ChecksumError, FormatError, InvalidTargetError
 from storage.local import LocalStorage
@@ -416,10 +415,10 @@ def test_r16a_gc_aborts_timed_out_and_stale_multipart_uploads(
 
     with s3_server.store.lock:
         s3_server.store.upload_meta[uid_expired]["Initiated"] = (
-            datetime.now(timezone.utc) - timedelta(hours=2)
+            datetime.now(UTC) - timedelta(hours=2)
         )
         s3_server.store.upload_meta[uid_expired]["initiated"] = (
-            datetime.now(timezone.utc) - timedelta(hours=2)
+            datetime.now(UTC) - timedelta(hours=2)
         )
 
     report = collect(

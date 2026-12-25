@@ -18,9 +18,10 @@ mock 环境下没有真实 CUDA stream，``D2HStream`` 用单线程执行器承�
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 import numpy as np
 
@@ -43,7 +44,7 @@ def _as_view(buffer: Any) -> memoryview:
     return memoryview(buffer)
 
 
-def _backend_of(device: "str | Device", backend: "DeviceBackend | None") -> "DeviceBackend":
+def _backend_of(device: str | Device, backend: DeviceBackend | None) -> DeviceBackend:
     if backend is not None:
         return backend
     from async_ import get_backend  # 延迟导入：本模块由 async_/__init__ 末尾导入
@@ -56,8 +57,8 @@ def copy_into(
     dst: Any,
     *,
     offset: int = 0,
-    device: "str | Device" = "cuda:0",
-    backend: "DeviceBackend | None" = None,
+    device: str | Device = "cuda:0",
+    backend: DeviceBackend | None = None,
 ) -> int:
     """把 device 上的 ``src`` 整块拷进 ``dst`` 的 ``[offset, offset + src.nbytes)``。
 
@@ -81,8 +82,8 @@ def copy_into(
 def copy_to_host(
     src: np.ndarray,
     *,
-    device: "str | Device" = "cuda:0",
-    backend: "DeviceBackend | None" = None,
+    device: str | Device = "cuda:0",
+    backend: DeviceBackend | None = None,
 ) -> bytes:
     """把 device 上的 buffer 整块搬到 host 内存，返回独立的 ``bytes`` 副本。"""
     if not isinstance(src, np.ndarray):
@@ -128,7 +129,7 @@ class CopyHandle(Generic[T]):
     def exception(self) -> BaseException | None:
         return self._future.exception()
 
-    def add_done_callback(self, fn: Callable[["CopyHandle[T]"], Any]) -> None:
+    def add_done_callback(self, fn: Callable[[CopyHandle[T]], Any]) -> None:
         """拷贝完成（成功或失败）后触发回调，入参为本 ``CopyHandle``。"""
         self._future.add_done_callback(lambda _fut: fn(self))
 
@@ -217,7 +218,7 @@ class D2HStream:
 
     def submit_copy(
         self,
-        tensor: "Tensor",
+        tensor: Tensor,
         buffer: Any,
         *,
         offset: int = 0,
@@ -244,7 +245,7 @@ class D2HStream:
             self._closed = True
         self._executor.shutdown(wait=True)
 
-    def __enter__(self) -> "D2HStream":
+    def __enter__(self) -> D2HStream:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:

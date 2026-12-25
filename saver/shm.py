@@ -8,12 +8,11 @@
 
 from __future__ import annotations
 
-import ctypes
 import mmap
 import os
 import threading
+from collections.abc import Callable
 from dataclasses import replace
-from typing import Any, Callable
 
 from async_.machine import BufferPool
 from async_.pinned import DEFAULT_CHUNK_BYTES, PoolStats
@@ -242,7 +241,7 @@ class ShmBuffer:
     def __init__(
         self,
         *,
-        pool: "ShmPinnedPool",
+        pool: ShmPinnedPool,
         segment_id: int,
         offset: int,
         capacity: int,
@@ -292,7 +291,7 @@ class ShmBuffer:
     def __len__(self) -> int:
         return self.capacity
 
-    def __enter__(self) -> "ShmBuffer":
+    def __enter__(self) -> ShmBuffer:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:

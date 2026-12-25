@@ -1,6 +1,6 @@
 """M0 探针：验证 memfd_create + mmap + SCM_RIGHTS 跨 spawn 进程可见性与 O_DIRECT 写盘。
 
-真机待验项记录（无 GPU 环境无法实测，见 docs/planned/save_async.md §4 & §13）：
+真机待验项记录（无 GPU 环境无法实测，见 docs/design/save-async.md §4 & §13）：
 1. ``cudaHostRegister(ptr, size, cudaHostRegisterMapped)`` 对 ``memfd_create + mmap``
    共享内存页的注册可用性（含 fork/spawn 后的映射稳定性）；
 2. 已 ``cudaHostRegister`` 锁页的 ``memfd`` 内存切片直接作为 ``O_DIRECT``（``native.write_file``）

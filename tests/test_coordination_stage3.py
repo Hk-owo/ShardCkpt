@@ -5,14 +5,13 @@ from __future__ import annotations
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
+import s3_stub
+import sim
 
 import api as ckpt
 import dist
-import s3_stub
-import sim
 from async_ import PinnedBufferPool, TriggerDecision, aligned_allocator
 from commit.coordinator import CommitCoordinator
 from commit.generation import read_status

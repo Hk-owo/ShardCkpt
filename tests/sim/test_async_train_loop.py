@@ -6,11 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-
-import api as ckpt
 import s3_stub
 import sim
-from saver.comm import NodeComm, ROLE_TRAINER
+
+import api as ckpt
+from saver.comm import ROLE_TRAINER, NodeComm
 from saver.config import SaverConfig
 from storage.local_load import load_local
 from storage.object import S3Config, S3Storage

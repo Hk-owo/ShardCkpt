@@ -28,9 +28,10 @@ open_version(选版本 + 校验索引) ──> targets_for_layout(新布局的�
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import numpy as np
 
@@ -99,7 +100,7 @@ def load_local(
     root: str | Path,
     *,
     step: int | None = None,
-    device: "str | Device" = "cpu",
+    device: str | Device = "cpu",
     tp: int = 1,
     tp_rank: int = 0,
     shard_dims: Mapping[str, int] | None = None,

@@ -16,8 +16,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any
 
 from core import FormatError, PlanError
 from core.metadata import numpy_dtype
@@ -115,18 +116,18 @@ class Placement:
             raise ValueError("Replicate placement takes no dim")
 
     @classmethod
-    def replicate(cls) -> "Placement":
+    def replicate(cls) -> Placement:
         return cls("replicate")
 
     @classmethod
-    def shard(cls, dim: int) -> "Placement":
+    def shard(cls, dim: int) -> Placement:
         return cls("shard", dim)
 
     def to_dict(self) -> Any:
         return "replicate" if self.kind == "replicate" else {"shard": self.dim}
 
     @classmethod
-    def from_dict(cls, data: Any) -> "Placement":
+    def from_dict(cls, data: Any) -> Placement:
         if data == "replicate":
             return cls.replicate()
         if isinstance(data, dict) and set(data) == {"shard"}:
@@ -218,7 +219,7 @@ class ShardMeta:
         shape: Shape,
         crc_chunk_bytes: int | None = None,
         crc32c_chunks: tuple[str, ...] = (),
-    ) -> "ShardMeta":
+    ) -> ShardMeta:
         return cls(
             file=file,
             byte_offset=byte_offset,
@@ -240,7 +241,7 @@ class ShardMeta:
         elements: int,
         crc_chunk_bytes: int | None = None,
         crc32c_chunks: tuple[str, ...] = (),
-    ) -> "ShardMeta":
+    ) -> ShardMeta:
         return cls(
             file=file,
             byte_offset=byte_offset,
@@ -255,14 +256,14 @@ class ShardMeta:
         return self.flat is not None
 
     @property
-    def region(self) -> "Region | None":
+    def region(self) -> Region | None:
         """矩形分片覆盖的区域；展平分片返回 ``None``。"""
         if self.flat is not None:
             return None
         return Region(self.offsets, self.shape)
 
     @property
-    def interval(self) -> "Interval | None":
+    def interval(self) -> Interval | None:
         """展平分片覆盖的一维区间；矩形分片返回 ``None``。"""
         if self.flat is None:
             return None
@@ -297,7 +298,7 @@ class ShardMeta:
         return data
 
     @classmethod
-    def from_dict(cls, data: Any) -> "ShardMeta":
+    def from_dict(cls, data: Any) -> ShardMeta:
         if not isinstance(data, dict):
             raise FormatError(f"shard entry must be an object, got {data!r}")
         for required in ("file", "byte_offset", "length"):
@@ -450,7 +451,7 @@ class TensorMeta:
         return data
 
     @classmethod
-    def from_dict(cls, data: Any) -> "TensorMeta":
+    def from_dict(cls, data: Any) -> TensorMeta:
         if not isinstance(data, dict):
             raise FormatError(f"tensor entry must be an object, got {data!r}")
         for required in ("global_shape", "dtype"):
@@ -514,7 +515,7 @@ class BlobMeta:
         return data
 
     @classmethod
-    def from_dict(cls, data: Any) -> "BlobMeta":
+    def from_dict(cls, data: Any) -> BlobMeta:
         if not isinstance(data, dict):
             raise FormatError(f"byte entry must be an object, got {data!r}")
         for required in ("file", "byte_offset", "length"):
@@ -617,7 +618,7 @@ class CheckpointIndex:
         return data
 
     @classmethod
-    def from_dict(cls, data: Any) -> "CheckpointIndex":
+    def from_dict(cls, data: Any) -> CheckpointIndex:
         if not isinstance(data, dict):
             raise FormatError(f"index must be a JSON object, got {type(data).__name__}")
         version = data.get("format_version", FORMAT_VERSION)
@@ -659,7 +660,7 @@ class CheckpointIndex:
         return json.dumps(self.to_dict(), indent=2, sort_keys=True, ensure_ascii=False)
 
     @classmethod
-    def loads(cls, text: str) -> "CheckpointIndex":
+    def loads(cls, text: str) -> CheckpointIndex:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:

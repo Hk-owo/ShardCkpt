@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint & Docs Check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python lint tools
+        run: python -m pip install --upgrade pip ruff pyyaml pytest
+
+      - name: Run Ruff lint
+        run: ruff check .
+
+      - name: Run AST architecture tests
+        run: python -m pytest -m arch -v
+
+      - name: Install clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format
+
+      - name: Check C++ formatting
+        run: |
+          clang-format --dry-run --Werror \
+            include/ckpt/*.hpp \
+            include/ckpt/*/*.hpp \
+            src/*/*.cpp \
+            src/*/*/*.cpp \
+            bindings/*.cpp \
+            tests/cpp/*.cpp
+
+      - name: Validate YAML configs
+        run: |
+          python -c '
+          import pathlib, yaml
+          for p in [pathlib.Path(".coderabbit.yaml"), *sorted(pathlib.Path(".github/workflows").glob("*.yml"))]:
+              yaml.safe_load(p.read_text(encoding="utf-8"))
+              print(f"OK: {p}")
+          '
+
+      - name: Check Markdown documentation links
+        run: python scripts/check_docs.py
+
+  python-tests:
+    name: Python Fallback Tests (py${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+
+      - name: Run pytest (pure Python fallback)
+        run: python -m pytest -v
+
+      - name: Run end-to-end simulation
+        run: python examples/e2e_sim.py
+
+  native-tests:
+    name: Native C++ (io_uring/O_DIRECT) & Python Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y liburing-dev cmake ninja-build g++
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python dependencies and pybind11
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest pybind11
+
+      - name: Configure and build ckpt_core + ckpt_native
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_CXX_FLAGS="-Werror" \
+            -DPython3_EXECUTABLE="$(which python)" \
+            -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+          cmake --build build
+
+      - name: Run C++ unit tests on ext4 workspace
+        run: |
+          mkdir -p build/tmp
+          TMPDIR="$PWD/build/tmp" ctest --test-dir build --output-on-failure
+
+      - name: Verify ckpt_native extension loads
+        run: |
+          python -c "import native; assert native.available(), 'ckpt_native failed to load'"
+
+      - name: Run pytest with native engine
+        run: python -m pytest -v
+
+      - name: Run end-to-end simulation with native engine
+        run: python examples/e2e_sim.py

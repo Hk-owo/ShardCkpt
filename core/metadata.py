@@ -38,7 +38,7 @@ class Device:
             raise ValueError(f"device index must be >= 0, got {self.index}")
 
     @classmethod
-    def parse(cls, spec: "str | Device") -> "Device":
+    def parse(cls, spec: str | Device) -> Device:
         if isinstance(spec, cls):
             return spec
         if not isinstance(spec, str):

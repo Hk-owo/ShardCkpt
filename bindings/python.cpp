@@ -49,8 +49,7 @@ py::object g_format_error;
 
 py::object ExceptionFor(ErrorCode code) {
   switch (code) {
-    case ErrorCode::kInvalidArgument:
-      return py::reinterpret_borrow<py::object>(PyExc_ValueError);
+    case ErrorCode::kInvalidArgument: return py::reinterpret_borrow<py::object>(PyExc_ValueError);
     case ErrorCode::kNotFound:
       if (g_not_found_error) return g_not_found_error;
       return py::reinterpret_borrow<py::object>(PyExc_FileNotFoundError);
@@ -63,8 +62,7 @@ py::object ExceptionFor(ErrorCode code) {
     case ErrorCode::kAuthError:
     case ErrorCode::kNetworkError:
     case ErrorCode::kIoError:
-    case ErrorCode::kOk:
-      break;
+    case ErrorCode::kOk: break;
   }
   if (g_storage_error) return g_storage_error;
   return py::reinterpret_borrow<py::object>(PyExc_OSError);
@@ -156,10 +154,9 @@ std::vector<ckpt::storage::RangeRead> BuildRangeReads(const py::sequence& ranges
       throw py::value_error("range length exceeds UINT32_MAX");
     }
     if (dst_offset > buffer.size() || length > buffer.size() - dst_offset) {
-      throw py::value_error("range [" + std::to_string(dst_offset) + ", " +
-                            std::to_string(dst_offset + length) +
-                            ") exceeds the destination buffer of " +
-                            std::to_string(buffer.size()) + " bytes");
+      throw py::value_error(
+          "range [" + std::to_string(dst_offset) + ", " + std::to_string(dst_offset + length) +
+          ") exceeds the destination buffer of " + std::to_string(buffer.size()) + " bytes");
     }
     out.push_back(ckpt::storage::RangeRead{offset, static_cast<std::uint32_t>(length),
                                            buffer.data() + dst_offset});
@@ -285,14 +282,14 @@ class PyLocalFile {
 };
 
 std::shared_ptr<PyLocalFile> LocalFileOpenWrite(const std::string& path, bool direct_io,
-                                               unsigned alignment, unsigned chunk_bytes,
-                                               unsigned depth, bool fsync_on_sync) {
+                                                unsigned alignment, unsigned chunk_bytes,
+                                                unsigned depth, bool fsync_on_sync) {
   return PyLocalFile::OpenWrite(path, direct_io, alignment, chunk_bytes, depth, fsync_on_sync);
 }
 
 void WriteFileBinding(const std::string& path, const py::sequence& chunks, bool direct_io,
-                      bool fsync_data, bool fsync_dir, unsigned alignment,
-                      unsigned chunk_bytes, unsigned depth) {
+                      bool fsync_data, bool fsync_dir, unsigned alignment, unsigned chunk_bytes,
+                      unsigned depth) {
   // 用 unique_ptr 持有 Py_buffer guard：vector 扩容不会影响 guard 的地址，也不会
   // 复制出重复的 Py_buffer（那会导致重复 Release）。
   std::vector<std::unique_ptr<SimpleBuffer>> guards;
@@ -328,7 +325,8 @@ void RenameAtomicBinding(const std::string& src, const std::string& dst) {
     status = ckpt::storage::RenameAtomic(src, dst);
   }
   Check(status);
-}void FsyncDirBinding(const std::string& path) {
+}
+void FsyncDirBinding(const std::string& path) {
   Status status;
   {
     py::gil_scoped_release release;
@@ -339,9 +337,8 @@ void RenameAtomicBinding(const std::string& src, const std::string& dst) {
 
 // 一次性读完一个文件里的多段区间：打开 -> 批量读 -> 关闭。
 // 分片布局已经由 planner 算好，Python 侧只需要给区间；这里不解释几何。
-void ReadFileRangesBinding(const std::string& path, const py::sequence& ranges,
-                           py::object buffer, bool direct_io, unsigned alignment,
-                           unsigned depth) {
+void ReadFileRangesBinding(const std::string& path, const py::sequence& ranges, py::object buffer,
+                           bool direct_io, unsigned alignment, unsigned depth) {
   WritableBuffer target(buffer);
   const std::vector<ckpt::storage::RangeRead> raw = BuildRangeReads(ranges, target.bytes());
 
@@ -372,7 +369,6 @@ void ReadFileRangesBinding(const std::string& path, const py::sequence& ranges,
   Check(status);
   Check(close_status);
 }
-
 
 class PyAlignedBuffer {
  public:
@@ -436,8 +432,7 @@ PYBIND11_MODULE(ckpt_native, m) {
       .def_static("open_write", &LocalFileOpenWrite, py::arg("path"), py::arg("direct_io") = true,
                   py::arg("alignment") = ckpt::storage::kDefaultAlignment,
                   py::arg("chunk_bytes") = ckpt::storage::kDefaultChunkBytes,
-                  py::arg("depth") = ckpt::storage::kDefaultDepth,
-                  py::arg("fsync_on_sync") = true)
+                  py::arg("depth") = ckpt::storage::kDefaultDepth, py::arg("fsync_on_sync") = true)
       .def_static("open_read", &PyLocalFile::OpenRead, py::arg("path"),
                   py::arg("direct_io") = false,
                   py::arg("alignment") = ckpt::storage::kDefaultAlignment,

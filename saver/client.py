@@ -19,9 +19,9 @@ import socket
 import threading
 import time
 from collections import deque
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from async_ import (
     CopyHandle,
@@ -35,12 +35,12 @@ from async_ import (
 from commit.local import CommitRecord
 from core import CheckpointError, PlanError
 from core.region import Region
-from planner.save_plan import PLANNER_MODES, SavePlan, ShardSource, build_save_plan
+from planner.save_plan import PLANNER_MODES, ShardSource, build_save_plan
 from saver.comm import (
+    ROLE_TRAINER,
     CommEndpoint,
     NodeComm,
     NodeCommClient,
-    ROLE_TRAINER,
     build_local_audit_summary,
     finalize_audit_summary,
     source_to_audit_dict,
@@ -100,7 +100,7 @@ class SaveHandle:
         decision: TriggerDecision,
         reason: str = "",
         snapshot: Snapshot | None = None,
-        saver: "AsyncSaver | None" = None,
+        saver: AsyncSaver | None = None,
         gen: int | None = None,
     ) -> None:
         self.step = step
@@ -126,7 +126,7 @@ class SaveHandle:
             self._done_event.set()
 
     @classmethod
-    def completed_sync(cls, report: Any) -> "SaveHandle":
+    def completed_sync(cls, report: Any) -> SaveHandle:
         """``on_worker_dead="fallback_sync"`` 降级同步写盘后构造已完成句柄。"""
         handle = cls(
             step=report.step,
@@ -943,7 +943,7 @@ class AsyncSaver:
                     self._worker_sock = parent_sock
                     self._plan_sent.clear()
                     return True
-                except BaseException as exc:
+                except BaseException:
                     try:
                         parent_sock.close()
                     except OSError:

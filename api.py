@@ -17,9 +17,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from async_ import (
     BackendStats,
@@ -48,19 +49,11 @@ from commit.coordinator import (
     InflightStatus,
     InvalidatedGeneration,
 )
-from commit.generation import (
-    FencedError,
-    Generation,
-    acquire_generation,
-    new_run_id,
-    new_writer,
-    next_run_id,
-)
 from commit.gc import (
-    AbortedUpload,
     DEFAULT_KEEP_LOCAL_VERSIONS,
     DEFAULT_KEEP_VERSIONS,
     DEFAULT_MPU_TIMEOUT_SECONDS,
+    AbortedUpload,
     GcReport,
     GcWorker,
     RetentionReport,
@@ -70,15 +63,30 @@ from commit.gc import (
     reclaim_stale_generations,
     retain_remote_versions,
 )
+from commit.generation import (
+    FencedError,
+    Generation,
+    acquire_generation,
+    new_run_id,
+    new_writer,
+    next_run_id,
+)
 from commit.local import (
     CommitRecord,
-    delete_local_generation,
-    version_key,
     write_commit,
-    write_local_generation,
     write_metadata,
 )
-from core.index import BlobMeta, CheckpointIndex, ShardMeta, TensorMeta
+from core import (
+    CheckpointError,
+    ChecksumError,
+    FormatError,
+    InvalidTargetError,
+    MissingTensorError,
+    PlanError,
+    UnsupportedDeviceError,
+)
+from core.index import CheckpointIndex
+from core.metadata import CPU, Device, cuda
 from core.region import Region
 from planner.save_plan import (
     PLANNER_MODES,
@@ -105,28 +113,14 @@ from saver.comm import (
     make_tree_configs,
 )
 from saver.config import CommEndpoint, SaverConfig, SaverDeadError, SaverFaults
-from saver.persist import (
-    build_index as _build_index,
-    clear_padding as _clear_padding,
-    persist_host_buffer,
-)
+from saver.persist import persist_host_buffer
 from storage.base import run_scope, validate_run_id
-from storage.local import DEFAULT_ALIGNMENT, LocalStorage
-from core import (
-    CheckpointError,
-    ChecksumError,
-    FormatError,
-    InvalidTargetError,
-    MissingTensorError,
-    PlanError,
-    UnsupportedDeviceError,
-)
-from core.metadata import CPU, Device, cuda, numpy_dtype
-from storage.checksum import CRC_CHUNK_MAX, crc32c_chunks
+from storage.checksum import CRC_CHUNK_MAX
 from storage.data import CheckpointData
+from storage.local import DEFAULT_ALIGNMENT, LocalStorage
 from storage.local_load import LoadReport, load_local
+from storage.upload import DEFAULT_BUDGET_BYTES as DEFAULT_UPLOAD_BUDGET_BYTES
 from storage.upload import (
-    DEFAULT_BUDGET_BYTES as DEFAULT_UPLOAD_BUDGET_BYTES,
     DEFAULT_DOWNLOAD_BACKOFF,
     DEFAULT_DOWNLOAD_RETRIES,
     GENERATION_MISMATCH,
@@ -136,19 +130,19 @@ from storage.upload import (
     UploadCommit,
     check_local_copy,
     cleanup_stale_staging_dirs,
-    finalize_upload as _finalize_upload,
     load_checkpoint_version,
     load_object_version,
     local_run_root,
     promote_remote_tails,
-    upload_rank as _upload_rank,
 )
+from storage.upload import finalize_upload as _finalize_upload
+from storage.upload import upload_rank as _upload_rank
 
 
 def load(
     path: str | Path,
     *,
-    device: "str | Device" = "cpu",
+    device: str | Device = "cpu",
     verify_crc: bool = True,
     crc_padding: str = "block",
     crc_padding_ratio: float = 0.125,
@@ -421,7 +415,7 @@ def persist_snapshot(
     engine: str = "auto",
     direct_io: bool = True,
     crc_chunk_max: int = CRC_CHUNK_MAX,
-    generation: "Generation | str | None" = None,
+    generation: Generation | str | None = None,
     run_id: str | None = None,
     reuses_before: int | None = None,
 ) -> SaveReport:
@@ -511,7 +505,7 @@ def save_local(
     manager: SnapshotManager | None = None,
     collective: GateCollective | None = None,
     world_size: int | None = None,
-    generation: "Generation | str | None" = None,
+    generation: Generation | str | None = None,
     run_id: str | None = None,
 ) -> SaveReport:
     """把一组 device 上的张量写成一份可恢复的本地 checkpoint（同步版本）。
@@ -598,8 +592,8 @@ def begin_upload(
     storage: Any,
     *,
     step: int,
-    ranks: "list[int] | tuple[int, ...]",
-    collective: "GateCollective | None" = None,
+    ranks: list[int] | tuple[int, ...],
+    collective: GateCollective | None = None,
     writer: str | None = None,
     run_id: str | None = None,
 ) -> Generation:
@@ -655,7 +649,7 @@ def upload_local(
     *,
     step: int,
     rank: int,
-    generation: "Generation | str | None" = None,
+    generation: Generation | str | None = None,
     run_id: str | None = None,
 ) -> int:
     """把本地 ``step_<step>`` 里**本 rank** 的产物上传到对象存储，返回上传字节数。
@@ -676,8 +670,8 @@ def finalize_upload(
     storage: Any,
     *,
     step: int,
-    ranks: "list[int] | tuple[int, ...]",
-    generation: "Generation | str | None" = None,
+    ranks: list[int] | tuple[int, ...],
+    generation: Generation | str | None = None,
     layout: Mapping[str, int] | None = None,
     keep: int | None = DEFAULT_KEEP_VERSIONS,
     reclaim_stale: bool = True,
@@ -718,7 +712,7 @@ def load_object(
     storage: Any,
     *,
     step: int | None = None,
-    device: "str | Device" = "cpu",
+    device: str | Device = "cpu",
     tp: int = 1,
     tp_rank: int = 0,
     shard_dims: Mapping[str, int] | None = None,
@@ -803,7 +797,7 @@ def load_checkpoint(
     *,
     local_root: str | Path | None = None,
     step: int | None = None,
-    device: "str | Device" = "cpu",
+    device: str | Device = "cpu",
     tp: int = 1,
     tp_rank: int = 0,
     shard_dims: Mapping[str, int] | None = None,
@@ -942,6 +936,7 @@ __all__ = [
     "InvalidatedGeneration",
     "LoadReport",
     "LocalCopyCheck",
+    "LocalStorage",
     "MissingTensorError",
     "MockCudaBackend",
     "NodeComm",

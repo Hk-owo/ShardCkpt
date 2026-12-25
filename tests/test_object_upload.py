@@ -18,10 +18,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
-import api as ckpt
 import s3_stub
 import sim
+
+import api as ckpt
 from async_ import Tensor, get_backend
 from commit.generation import read_status, status_key
 from core import CheckpointError, ChecksumError, FormatError

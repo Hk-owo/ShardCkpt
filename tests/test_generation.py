@@ -6,16 +6,16 @@
 2. **不越权**：落后的写者写不了自己的 L2、提交不了 L3，已提交版本也不会被重试
    破坏（新代完整之前，恢复端读到的仍是旧代）。
 
-协议规格见 ``docs/generation.md``；CAS 原语见 ``tests/test_conditional.py``。
+协议规格见 ``docs/design/generation-and-fence.md``；CAS 原语见 ``tests/test_conditional.py``。
 """
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
+import s3_stub
 
 import api as ckpt
-import s3_stub
 from async_ import Tensor, get_backend
 from commit.generation import (
     CommittedState,
@@ -29,7 +29,6 @@ from commit.generation import (
     verify_holder,
 )
 from core import ChecksumError, FormatError
-from core.index import META_FILE
 from core.metadata import CPU
 from storage.base import WriteOutcome
 from storage.checksum import crc32c_hex
@@ -41,7 +40,6 @@ from storage.upload import (
     generation_prefix,
     index_key,
     rank_commit_key,
-    version_prefix,
 )
 
 STEP = 1
@@ -420,9 +418,7 @@ def test_rank_commit_rejects_legacy_v1_format(storage: S3Storage, tmp_path) -> N
 
     storage.write(
         rank_commit_key(STEP, 0, gen),
-        '{"format_version": 1, "step": 1, "rank": 0, "metadata": {"bytes": 8}, "files": {}}'.encode(
-            "utf-8"
-        ),
+        b'{"format_version": 1, "step": 1, "rank": 0, "metadata": {"bytes": 8}, "files": {}}',
     )
 
     with pytest.raises(FormatError, match="format_version"):

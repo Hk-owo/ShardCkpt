@@ -17,17 +17,17 @@ import shutil
 
 import numpy as np
 import pytest
+import sim
 
 import api as ckpt
-import sim
 from commit.gc import LOCAL
 from commit.local import version_key
 from storage.local import LocalStorage
 from storage.upload import (
     NO_LOCAL_COPY,
     PARTIAL_LOCAL_COPY,
-    REUSABLE,
     REMOTE_NOT_COMMITTED,
+    REUSABLE,
     SOURCE_LOCAL,
     SOURCE_OBJECT,
 )

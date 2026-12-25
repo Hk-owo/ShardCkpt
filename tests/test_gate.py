@@ -16,10 +16,10 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+import sim
 
 import api as ckpt
 import dist
-import sim
 from async_ import (
     GateBlock,
     SnapshotManager,

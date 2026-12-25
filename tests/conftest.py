@@ -45,8 +45,9 @@ def dataset(tmp_path):
     生成数据本身会走 ``save_local``（进而用到进程级 pinned 池），生成完就把它关掉：
     用例看到的池统计应当是干净的。
     """
-    import api as ckpt  # noqa: PLC0415
     import make_data
+
+    import api as ckpt  # noqa: PLC0415
 
     out = tmp_path / "ckpt"
     make_data.write_dataset(out, seed=1234, scale="tiny")

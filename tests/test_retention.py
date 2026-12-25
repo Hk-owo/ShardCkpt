@@ -10,10 +10,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-import api as ckpt
 import s3_stub
 import sim
+
+import api as ckpt
 from commit.gc import (
     DEFAULT_KEEP_VERSIONS,
     REMOTE,

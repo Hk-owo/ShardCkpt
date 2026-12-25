@@ -17,18 +17,16 @@ from __future__ import annotations
 import enum
 import threading
 import time
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 from async_ import (
     BufferPool,
-    GateBlock,
-    PinnedBufferPool,
     Snapshot,
     SnapshotManager,
-    SnapshotState,
     Tensor,
     Trigger,
     TriggerDecision,
@@ -43,10 +41,9 @@ from commit.generation import (
     acquire_generation,
     new_writer,
 )
-from commit.local import delete_local_generation, write_local_generation
 from core import CheckpointError, FormatError, PlanError
 from core.metadata import Device
-from dist import Collective, DEFAULT_TIMEOUT, SingleRankCollective
+from dist import DEFAULT_TIMEOUT, Collective, SingleRankCollective
 from planner.save_plan import ShardSource
 from storage.base import StorageBackend, StorageError, run_scope, validate_run_id
 from storage.checksum import CRC_CHUNK_MAX
@@ -328,7 +325,7 @@ class CommitCoordinator:
         *,
         step: int | None = None,
         source_run_id: str | None = None,
-        device: "str | Device" = "cpu",
+        device: str | Device = "cpu",
         tp: int = 1,
         tp_rank: int = 0,
         shard_dims: Mapping[str, int] | None = None,
@@ -739,7 +736,7 @@ class CommitCoordinator:
                 task.cancel_event.set()
             self._executor.shutdown(wait=True)
 
-    def __enter__(self) -> "CommitCoordinator":
+    def __enter__(self) -> CommitCoordinator:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:

@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import s3_stub
 
 import api as ckpt
-import s3_stub
 from adapters.dtensor import DTensorAdapterError, describe, describe_state
 from async_ import Tensor, get_backend
 from core.metadata import Device

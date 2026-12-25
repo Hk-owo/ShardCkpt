@@ -17,8 +17,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Iterable, Iterator, Mapping
 
 from core import PlanError
 from core.index import CheckpointIndex, Placement, ShardMeta
@@ -83,7 +83,7 @@ class TargetTensor:
         dtype: str,
         *,
         placement: Placement | None = None,
-    ) -> "TargetTensor":
+    ) -> TargetTensor:
         """整个张量都要（Replicate 放置，或布局不变时的退化解）。"""
         shape = tuple(int(v) for v in global_shape)
         return cls(
@@ -105,7 +105,7 @@ class TargetTensor:
         index: int,
         count: int,
         placement: Placement | None = None,
-    ) -> "TargetTensor":
+    ) -> TargetTensor:
         """按新布局沿 ``dim`` 切分后第 ``index`` 份（不整除时前几份各多一个元素）。"""
         return cls(
             fqn=fqn,
@@ -275,7 +275,7 @@ class ReadPlan:
 
 def build_load_plan(
     index: CheckpointIndex,
-    targets: "Iterable[TargetTensor] | Mapping[str, TargetTensor]",
+    targets: Iterable[TargetTensor] | Mapping[str, TargetTensor],
     *,
     strict: bool = True,
     allow_extra: bool = True,
@@ -363,7 +363,7 @@ def build_load_plan(
 
 
 def _target_map(
-    targets: "Iterable[TargetTensor] | Mapping[str, TargetTensor]",
+    targets: Iterable[TargetTensor] | Mapping[str, TargetTensor],
 ) -> dict[str, TargetTensor]:
     if isinstance(targets, Mapping):
         pairs = list(targets.items())

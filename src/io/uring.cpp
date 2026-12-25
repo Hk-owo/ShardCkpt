@@ -19,8 +19,8 @@ Status ErrnoStatus(int err, std::string_view what) {
   message += ": ";
   message += std::strerror(err);
   // 内核没编译 io_uring（或被 seccomp 拦掉）时明确报 Unsupported，调用方不用猜。
-  const ErrorCode code = (err == ENOSYS || err == EPERM) ? ErrorCode::kUnsupported
-                                                        : ErrorCode::kIoError;
+  const ErrorCode code =
+      (err == ENOSYS || err == EPERM) ? ErrorCode::kUnsupported : ErrorCode::kIoError;
   return Status::Error(code, std::move(message));
 }
 

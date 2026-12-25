@@ -216,7 +216,7 @@ def test_pool_drives_snapshot_machine(dataset: Path) -> None:
     with D2HStream() as stream:
         wait_handles = []
         offset = 0
-        for name, tensor in tensors:
+        for _name, tensor in tensors:
             wait_handles.append(stream.submit_copy(tensor, buffer, offset=offset))
             offset += tensor.nbytes
         for handle in wait_handles:

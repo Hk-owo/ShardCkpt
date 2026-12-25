@@ -11,7 +11,7 @@ planner 产出的读写计划只依赖这个接口，不关心底层是本地盘
 - 失败统一收敛到 :class:`StorageError` 的子类，调用方不需要认识 boto3 / OSError。
 
 条件写（:class:`ConditionalBackend`）是**写路径的硬前置**：对象存储端的代际与
-fence（见 ``docs/generation.md``）依赖 ``If-None-Match`` / ``If-Match`` 的服务端
+fence（见 ``docs/design/generation-and-fence.md``）依赖 ``If-None-Match`` / ``If-Match`` 的服务端
 原子性。没有它的端点是只读的，不做任何降级写入。
 """
 
@@ -71,7 +71,7 @@ class UnsupportedConditionalWrites(StorageError):
     """端点声称支持条件写，探针却发现条件没有被真正执行。
 
     这是**启动即失败**而不是降级：条件被静默忽略意味着 fence 失效，
-    比保存失败危险得多（见 ``docs/generation.md`` 的「端点能力探针」）。
+    比保存失败危险得多（见 ``docs/design/generation-and-fence.md`` 的「端点能力探针」）。
     """
 
 
@@ -132,13 +132,13 @@ class ConditionalBackend(Protocol):
     def put_if_match(self, key: str, data: bytes, etag: str) -> WriteOutcome:
         """``If-Match: <etag>``：只有当前 ETag 仍是这个值时才替换。"""
 
-    def head(self, key: str) -> "ObjectMeta | None":
+    def head(self, key: str) -> ObjectMeta | None:
         """取对象的 ETag 与大小；对象不存在返回 ``None``。"""
 
     def write_file(
         self,
         key: str,
-        path: "str | Path",
+        path: str | Path,
         *,
         if_none_match: bool = False,
         if_match: str | None = None,
@@ -178,7 +178,7 @@ class StorageBackend(abc.ABC):
     def read_range(self, key: str, offset: int, length: int) -> bytes:
         """读取 ``[offset, offset + length)`` 区间，长度不符时报错而非静默截断。"""
 
-    def download(self, key: str, path: "str | Path") -> int:
+    def download(self, key: str, path: str | Path) -> int:
         """把整对象先写临时文件再原子替换到目标路径，返回字节数。"""
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -209,14 +209,14 @@ class StorageBackend(abc.ABC):
     def delete(self, key: str) -> None:
         """删除对象；对象不存在视为成功（幂等）。"""
 
-    def __enter__(self) -> "StorageBackend":
+    def __enter__(self) -> StorageBackend:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:
         self.close()
         return False
 
-    def close(self) -> None:
+    def close(self) -> None:  # noqa: B027 - 可选生命周期钩子，默认无操作
         """释放连接等资源；默认无操作。"""
 
 
@@ -273,7 +273,7 @@ class PrefixedStorage(StorageBackend):
     def read_range(self, key: str, offset: int, length: int) -> bytes:
         return self._inner.read_range(self._scoped(key), offset, length)
 
-    def download(self, key: str, path: "str | Path") -> int:
+    def download(self, key: str, path: str | Path) -> int:
         return self._inner.download(self._scoped(key), path)
 
     def rename_or_put(self, src: str, dst: str) -> None:
@@ -287,13 +287,13 @@ class PrefixedStorage(StorageBackend):
         self._inner.delete(self._scoped(key))
 
     def put_if_absent(self, key: str, data: bytes) -> WriteOutcome:
-        return getattr(self._inner, "put_if_absent")(self._scoped(key), data)
+        return self._inner.put_if_absent(self._scoped(key), data)
 
     def put_if_match(self, key: str, data: bytes, etag: str) -> WriteOutcome:
-        return getattr(self._inner, "put_if_match")(self._scoped(key), data, etag)
+        return self._inner.put_if_match(self._scoped(key), data, etag)
 
     def head(self, key: str) -> ObjectMeta | None:
-        meta = getattr(self._inner, "head")(self._scoped(key))
+        meta = self._inner.head(self._scoped(key))
         if meta is None:
             return None
         return ObjectMeta(key=key, etag=meta.etag, size=meta.size)
@@ -301,12 +301,12 @@ class PrefixedStorage(StorageBackend):
     def write_file(
         self,
         key: str,
-        path: "str | Path",
+        path: str | Path,
         *,
         if_none_match: bool = False,
         if_match: str | None = None,
     ) -> WriteOutcome:
-        return getattr(self._inner, "write_file")(
+        return self._inner.write_file(
             self._scoped(key),
             path,
             if_none_match=if_none_match,

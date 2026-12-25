@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import pytest
+
 from core.region import (
     Interval,
     Region,
@@ -18,7 +19,6 @@ from core.region import (
     numel,
     split,
 )
-
 
 # --- Interval ---------------------------------------------------------------
 

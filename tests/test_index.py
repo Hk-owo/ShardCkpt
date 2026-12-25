@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+
 from core import FormatError, PlanError
 from core.index import (
     FORMAT_VERSION,
@@ -105,7 +106,7 @@ def test_tensor_meta_validates_complete_coverage() -> None:
         global_shape=(4096, 4096),
         dtype="f32",
         shards=tuple(
-            rect("__%d_0" % i, i * 8 * 1024 * 1024, 8 * 1024 * 1024, (0, 512 * i), (4096, 512))
+            rect(f"__{i}_0", i * 8 * 1024 * 1024, 8 * 1024 * 1024, (0, 512 * i), (4096, 512))
             for i in range(8)
         ),
     )

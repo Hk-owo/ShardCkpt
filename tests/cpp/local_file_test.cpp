@@ -2,19 +2,20 @@
 #define _GNU_SOURCE
 #endif
 
+#include "ckpt/storage/local_file.hpp"
+
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstdint>
-#include <memory>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "ckpt/error.hpp"
 #include "ckpt/io/uring.hpp"
-#include "ckpt/storage/local_file.hpp"
 
 namespace fs = std::filesystem;
 using ckpt::ErrorCode;
@@ -34,42 +35,39 @@ namespace {
 
 bool g_direct_io = false;
 
-#define CHECK_TRUE(expr)                                                        \
-  do {                                                                          \
-    if (!(expr)) {                                                              \
-      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__,     \
-                   #expr);                                                      \
-      return false;                                                             \
-    }                                                                           \
+#define CHECK_TRUE(expr)                                                            \
+  do {                                                                              \
+    if (!(expr)) {                                                                  \
+      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #expr); \
+      return false;                                                                 \
+    }                                                                               \
   } while (0)
 
-#define CHECK_OK(expr)                                                          \
-  do {                                                                          \
-    Status _st = (expr);                                                        \
-    if (!_st.ok()) {                                                            \
-      std::fprintf(stderr, "%s:%d: %s -> %s\n", __FILE__, __LINE__, #expr,      \
-                   _st.ToString().c_str());                                     \
-      return false;                                                             \
-    }                                                                           \
+#define CHECK_OK(expr)                                                     \
+  do {                                                                     \
+    Status _st = (expr);                                                   \
+    if (!_st.ok()) {                                                       \
+      std::fprintf(stderr, "%s:%d: %s -> %s\n", __FILE__, __LINE__, #expr, \
+                   _st.ToString().c_str());                                \
+      return false;                                                        \
+    }                                                                      \
   } while (0)
 
-#define CHECK_CODE(expr, want)                                                  \
-  do {                                                                          \
-    Status _st = (expr);                                                        \
-    if (_st.code() != (want)) {                                                 \
-      std::fprintf(stderr, "%s:%d: %s -> %s, want %s\n", __FILE__, __LINE__,    \
-                   #expr, _st.ToString().c_str(),                               \
-                   ckpt::ErrorCodeName(want));                                  \
-      return false;                                                             \
-    }                                                                           \
+#define CHECK_CODE(expr, want)                                                      \
+  do {                                                                              \
+    Status _st = (expr);                                                            \
+    if (_st.code() != (want)) {                                                     \
+      std::fprintf(stderr, "%s:%d: %s -> %s, want %s\n", __FILE__, __LINE__, #expr, \
+                   _st.ToString().c_str(), ckpt::ErrorCodeName(want));              \
+      return false;                                                                 \
+    }                                                                               \
   } while (0)
 
 fs::path MakeTempDir() {
   // 临时目录可配：O_DIRECT 是否可用依赖文件系统（tmpfs 与 ext4/xfs 行为不同），
   // 要在指定文件系统上跑用例，就设 TMPDIR。
   const char* base = std::getenv("TMPDIR");
-  std::string templ =
-      (base != nullptr && base[0] == '/') ? std::string(base) : std::string("/tmp");
+  std::string templ = (base != nullptr && base[0] == '/') ? std::string(base) : std::string("/tmp");
   if (templ.back() != '/') templ += '/';
   templ += "ckpt-local-test-XXXXXX";
   char* made = ::mkdtemp(templ.data());
@@ -169,8 +167,7 @@ std::size_t CountThreads() {
 
 bool TestWriteFileRoundTrip(const fs::path& dir) {
   const fs::path path = dir / "roundtrip.bin";
-  const std::vector<Block> parts{Block(1u << 20, 1), Block(1u << 20, 2),
-                                 Block(1u << 20, 3)};
+  const std::vector<Block> parts{Block(1u << 20, 1), Block(1u << 20, 2), Block(1u << 20, 3)};
 
   WriteOptions options;
   options.direct_io = g_direct_io;
@@ -535,8 +532,7 @@ bool TestDirectIoRejectsMisaligned(const fs::path& dir) {
   CHECK_CODE(file->WriteAt(100, {data.data(), data.size()}), ErrorCode::kInvalidArgument);
   CHECK_CODE(file->WriteAt(0, {data.data(), 1000}), ErrorCode::kInvalidArgument);
   // offset 与长度都对、只有 buffer 地址不对：同样必须拒绝
-  CHECK_CODE(file->WriteAt(0, {data.data() + 1, data.size()}),
-             ErrorCode::kInvalidArgument);
+  CHECK_CODE(file->WriteAt(0, {data.data() + 1, data.size()}), ErrorCode::kInvalidArgument);
   CHECK_OK(file->WriteAt(0, {data.data(), data.size()}));
   CHECK_OK(file->Sync());
   return true;
@@ -581,8 +577,7 @@ bool TestRenameAndFsyncDir(const fs::path& dir) {
 
 bool TestOpenMissing(const fs::path& dir) {
   LocalFile* file = nullptr;
-  CHECK_CODE(LocalFile::OpenRead((dir / "nope.bin").string(), {}, &file),
-             ErrorCode::kNotFound);
+  CHECK_CODE(LocalFile::OpenRead((dir / "nope.bin").string(), {}, &file), ErrorCode::kNotFound);
   CHECK_TRUE(file == nullptr);
   return true;
 }

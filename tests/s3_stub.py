@@ -28,9 +28,9 @@ import sys
 import threading
 import uuid
 import zlib
-from datetime import datetime, timezone
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Iterator
 from urllib.parse import parse_qs, unquote, urlparse
 from xml.sax.saxutils import escape
 
@@ -345,7 +345,7 @@ def _make_handler(store: ObjectStore) -> type[BaseHTTPRequestHandler]:
                 store.uploads[upload_id] = {}
                 store.upload_meta[upload_id] = {
                     "key": key,
-                    "initiated": datetime.now(timezone.utc),
+                    "initiated": datetime.now(UTC),
                 }
             body = (
                 '<?xml version="1.0" encoding="UTF-8"?>'
@@ -528,7 +528,7 @@ def _make_handler(store: ObjectStore) -> type[BaseHTTPRequestHandler]:
             ]
             for key, uid, initiated in entries:
                 assert isinstance(initiated, datetime)
-                iso = initiated.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+                iso = initiated.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
                 body.append(
                     "<Upload>"
                     f"<Key>{escape(key)}</Key>"
@@ -639,7 +639,7 @@ class StubS3Server:
         self.endpoint_url = f"http://{host}:{port}"
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
 
-    def __enter__(self) -> "StubS3Server":
+    def __enter__(self) -> StubS3Server:
         self._thread.start()
         return self
 

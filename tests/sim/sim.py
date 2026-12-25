@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import os
 import zlib
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 import numpy as np
+from make_data import build_specs, make_tensor
 
 from async_ import Tensor, get_backend
 from commit.local import (
@@ -36,7 +38,6 @@ from commit.local import (
 from core.index import META_FILE, BlobMeta, CheckpointIndex, ShardMeta, TensorMeta
 from core.metadata import Device, numpy_dtype
 from core.region import Region, split
-from make_data import build_specs, make_tensor
 from planner.save_plan import ShardSource
 from storage.local import LocalStorage
 
@@ -73,7 +74,7 @@ class TrainingState:
     def total_bytes(self) -> int:
         return sum(len(self.bytes_of(name)) for name in self.names())
 
-    def snapshot(self) -> "TrainingState":
+    def snapshot(self) -> TrainingState:
         """深拷贝一份，用来记住「这一版落盘时应该长什么样」。"""
         return TrainingState(
             step=self.step,
@@ -81,7 +82,7 @@ class TrainingState:
             values={name: array.copy() for name, array in self.values.items()},
         )
 
-    def step_once(self, count: int = 1) -> "TrainingState":
+    def step_once(self, count: int = 1) -> TrainingState:
         """往前走 ``count`` 步；同样的起点与步数必然得到同样的字节。"""
         state = self
         for _ in range(count):
@@ -95,11 +96,11 @@ class TrainingState:
             return np.ascontiguousarray(array)
         return np.ascontiguousarray(array[split(array.shape, dim, index, count).slices])
 
-    def diff(self, other: "TrainingState") -> list[str]:
+    def diff(self, other: TrainingState) -> list[str]:
         """与另一份状态不同的张量名（断言「每一步都真的变了」）。"""
         return [name for name in self.names() if self.bytes_of(name) != other.bytes_of(name)]
 
-    def _evolve(self) -> "TrainingState":
+    def _evolve(self) -> TrainingState:
         step = self.step + 1
         values = {
             name: _evolve_array(
@@ -182,7 +183,7 @@ def as_tensor(
     *,
     name: str,
     dtype: str,
-    device: "str | Device" = "cuda:0",
+    device: str | Device = "cuda:0",
     backend: Any = None,
 ) -> Tensor:
     """一块 host 数组 → ``Tensor``：全是 ``allocate`` + ``copy_h2d``，不直接塞内存。"""
@@ -204,7 +205,7 @@ def as_tensor(
 def to_device(
     state: TrainingState,
     *,
-    device: "str | Device" = "cuda:0",
+    device: str | Device = "cuda:0",
     names: Sequence[str] | None = None,
 ) -> dict[str, Tensor]:
     """整份 state → device 张量（每个张量一次 H2D）。"""
@@ -228,7 +229,7 @@ def tensors_for_rank(
     rank: int,
     tp: int = 1,
     dims: Mapping[str, int] | None = None,
-    device: "str | Device" = "cuda:0",
+    device: str | Device = "cuda:0",
 ) -> dict[str, Tensor]:
     """本 rank 在 ``tp`` 布局下持有的张量：列张量取自己那块，其余是完整副本。"""
     dims = dict(dims or {})

@@ -14,7 +14,7 @@
 key 布局（相对存储配置里的 prefix）::
 
     step_42/
-      gen_0003-1f3a9c2b/      一代 = 一次保存尝试（``docs/generation.md``）
+      gen_0003-1f3a9c2b/      一代 = 一次保存尝试（``docs/design/generation-and-fence.md``）
         rank_0/
           __0_0.distcp        数据（planner 布局，按 4096 补齐到块边界）
           .metadata           本 rank 的分片索引
@@ -78,10 +78,11 @@ import threading
 import time
 import uuid
 import warnings
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 from async_ import Tensor
 from commit.gc import (
@@ -106,7 +107,6 @@ from commit.local import (
     COMMIT_FILE,
     CommitRecord,
     check_crc32c,
-    delete_local_generation,
     read_commit,
     read_local_generation,
     version_key,
@@ -114,10 +114,10 @@ from commit.local import (
     write_local_generation,
     write_metadata,
 )
-from core import CheckpointError, ChecksumError, FormatError, InvalidTargetError, PlanError
+from core import ChecksumError, FormatError, InvalidTargetError, PlanError
 from core.index import META_FILE, BlobMeta, CheckpointIndex, ShardMeta, TensorMeta
 from core.metadata import Device
-from dist import Collective, CollectiveError, SingleRankCollective
+from dist import Collective, SingleRankCollective
 from planner.load_plan import build_load_plan
 from planner.targets import targets_for_layout
 from storage.base import (
@@ -168,7 +168,7 @@ def version_prefix(step: int) -> str:
     return f"step_{step}"
 
 
-def generation_prefix(step: int, generation: "Generation | str") -> str:
+def generation_prefix(step: int, generation: Generation | str) -> str:
     """``step_42/gen_0003-1f3a9c2b``。"""
     gid = generation.id if isinstance(generation, Generation) else str(generation)
     if not gid:
@@ -176,19 +176,19 @@ def generation_prefix(step: int, generation: "Generation | str") -> str:
     return f"{version_prefix(step)}/{gid}"
 
 
-def rank_prefix(step: int, rank: int, generation: "Generation | str") -> str:
+def rank_prefix(step: int, rank: int, generation: Generation | str) -> str:
     return f"{generation_prefix(step, generation)}/rank_{rank}"
 
 
-def data_key(step: int, rank: int, file: str, generation: "Generation | str") -> str:
+def data_key(step: int, rank: int, file: str, generation: Generation | str) -> str:
     return f"{rank_prefix(step, rank, generation)}/{file}"
 
 
-def index_key(step: int, rank: int, generation: "Generation | str") -> str:
+def index_key(step: int, rank: int, generation: Generation | str) -> str:
     return f"{rank_prefix(step, rank, generation)}/{META_FILE}"
 
 
-def rank_commit_key(step: int, rank: int, generation: "Generation | str") -> str:
+def rank_commit_key(step: int, rank: int, generation: Generation | str) -> str:
     return f"{rank_prefix(step, rank, generation)}/{COMMIT_FILE}"
 
 
@@ -233,7 +233,7 @@ class UploadCommit:
             )
 
     @classmethod
-    def from_committed(cls, committed: CommittedState) -> "UploadCommit":
+    def from_committed(cls, committed: CommittedState) -> UploadCommit:
         return cls(
             step=committed.step,
             ranks=committed.ranks,
@@ -259,7 +259,7 @@ class UploadCommit:
         )
 
     @classmethod
-    def loads(cls, text: str) -> "UploadCommit":
+    def loads(cls, text: str) -> UploadCommit:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
@@ -348,7 +348,7 @@ class RankCommit:
         return json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False)
 
     @classmethod
-    def loads(cls, text: str) -> "RankCommit":
+    def loads(cls, text: str) -> RankCommit:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
@@ -433,7 +433,7 @@ def upload_rank(
     step: int,
     *,
     rank: int,
-    generation: "Generation | str | None" = None,
+    generation: Generation | str | None = None,
     run_id: str | None = None,
     cancel_event: threading.Event | None = None,
 ) -> int:
@@ -684,7 +684,7 @@ def finalize_upload(
     step: int,
     *,
     ranks: Sequence[int],
-    generation: "Generation | str | None" = None,
+    generation: Generation | str | None = None,
     layout: Mapping[str, int] | None = None,
     keep: int | None = DEFAULT_KEEP_VERSIONS,
     reclaim_stale: bool = True,
@@ -1179,7 +1179,7 @@ def _load_remote_version(
     *,
     step: int | None = None,
     expected_generation: str | None = None,
-    device: "str | Device" = "cpu",
+    device: str | Device = "cpu",
     tp: int = 1,
     tp_rank: int = 0,
     shard_dims: Mapping[str, int] | None = None,
@@ -1313,7 +1313,7 @@ def load_object_version(
     storage: StorageBackend,
     *,
     step: int | None = None,
-    device: "str | Device" = "cpu",
+    device: str | Device = "cpu",
     tp: int = 1,
     tp_rank: int = 0,
     shard_dims: Mapping[str, int] | None = None,
@@ -1565,7 +1565,7 @@ def _try_local_hot_copy(
     target_step: int,
     target_gen: str,
     run_id: str | None,
-    device: "str | Device",
+    device: str | Device,
     tp: int,
     tp_rank: int,
     shard_dims: Mapping[str, int] | None,
@@ -1666,7 +1666,7 @@ def load_checkpoint_version(
     *,
     local_root: str | Path | None = None,
     step: int | None = None,
-    device: "str | Device" = "cpu",
+    device: str | Device = "cpu",
     tp: int = 1,
     tp_rank: int = 0,
     shard_dims: Mapping[str, int] | None = None,

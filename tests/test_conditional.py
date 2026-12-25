@@ -13,8 +13,8 @@
 from __future__ import annotations
 
 import pytest
-
 import s3_stub
+
 from storage.base import (
     ConditionalWritesDisabled,
     UnsupportedConditionalWrites,

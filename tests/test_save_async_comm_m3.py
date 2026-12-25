@@ -9,22 +9,19 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-
-import api as ckpt
 import s3_stub
 import sim
-from commit.gc import LOCAL, PROTECTED, REMOTE, GcWorker, collect, plan
+
+import api as ckpt
+from commit.gc import LOCAL, PROTECTED, REMOTE, GcWorker, plan
 from commit.generation import acquire_generation
-from commit.local import write_local_generation
 from core import PlanError
 from saver.comm import (
+    ROLE_TRAINER,
     CommError,
     NodeComm,
     NodeCommClient,
-    NodeCommProcess,
     NodeCommServer,
-    ROLE_STORAGE,
-    ROLE_TRAINER,
     make_tree_configs,
 )
 from saver.config import SaverConfig, SaverFaults
@@ -560,7 +557,7 @@ def test_remote_outage_does_not_block_training(state, tmp_path: Path) -> None:
         upload_timeout=0.5,
         shutdown_timeout=1.0,
     )
-    saver = ckpt.start_saver(cfg)
+    ckpt.start_saver(cfg)
     try:
         t0 = time.monotonic()
         h = ckpt.save_async(sim.to_device(s1, device=DEVICE), step=1, upload=True)

@@ -35,10 +35,11 @@ import signal
 import sys
 import tempfile
 import zlib
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -48,14 +49,15 @@ for _candidate in (str(_REPO), str(_REPO / "tests")):
     if _candidate not in sys.path:
         sys.path.insert(0, _candidate)
 
-import api as ckpt  # noqa: E402
 import s3_stub  # noqa: E402
+
+import api as ckpt  # noqa: E402
 from async_ import Tensor, get_backend  # noqa: E402
 from core import FormatError, PlanError  # noqa: E402
 from core.metadata import Device, numpy_dtype  # noqa: E402
 from core.region import split  # noqa: E402
 from planner.save_plan import ShardSource  # noqa: E402
-from saver.comm import NodeComm, ROLE_TRAINER  # noqa: E402
+from saver.comm import ROLE_TRAINER, NodeComm  # noqa: E402
 from saver.config import SaverConfig  # noqa: E402
 from storage.object import S3Config, S3Storage  # noqa: E402
 from storage.upload import committed_remote_steps  # noqa: E402

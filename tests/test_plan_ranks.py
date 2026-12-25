@@ -61,7 +61,7 @@ def test_per_rank_plans_match_build_save_plan() -> None:
 def test_per_rank_plans_match_with_blobs_and_align() -> None:
     """小状态与对齐参数也要一起对拍：偏移随 blobs 变化，容易只在一边算对。"""
     per_rank = {r: [S("w", 0, 8, ri=r, nr=2)] for r in (0, 1)}
-    blobs = {r: {"step": 8, "rng/rank_%d" % r: 16} for r in (0, 1)}
+    blobs = {r: {"step": 8, f"rng/rank_{r}": 16} for r in (0, 1)}
     global_plan = plan_ranks(per_rank, blobs=blobs, align=64)
 
     for rank in (0, 1):

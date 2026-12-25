@@ -7,9 +7,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import sim
 
 import api as ckpt
-import sim
 from async_ import SnapshotState, Tensor, TriggerDecision, get_backend
 from core import CheckpointError, PlanError, UnsupportedDeviceError
 from core.metadata import Device
@@ -41,7 +41,7 @@ def test_async_returns_before_write(state, tmp_path: Path) -> None:
         local_root=tmp_path / "async",
         faults=SaverFaults(slow_write_ms=250.0),
     )
-    saver = ckpt.start_saver(cfg)
+    ckpt.start_saver(cfg)
     try:
         t0 = time.monotonic()
         handle = ckpt.save_async(tensors, step=3, blobs=blobs, upload=False)

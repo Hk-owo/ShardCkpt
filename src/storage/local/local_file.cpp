@@ -34,19 +34,20 @@ Status ErrnoStatus(int err, std::string_view what) {
   message += ": ";
   message += std::strerror(err);
   switch (err) {
-    case ENOENT:
-      return Status::Error(ErrorCode::kNotFound, std::move(message));
+    case ENOENT: return Status::Error(ErrorCode::kNotFound, std::move(message));
     case EBADF:
-    case EINVAL:
-      return Status::Error(ErrorCode::kInvalidArgument, std::move(message));
-    default:
-      return Status::Error(ErrorCode::kIoError, std::move(message));
+    case EINVAL: return Status::Error(ErrorCode::kInvalidArgument, std::move(message));
+    default: return Status::Error(ErrorCode::kIoError, std::move(message));
   }
 }
 
-bool IsPowerOfTwo(unsigned value) { return value != 0 && (value & (value - 1)) == 0; }
+bool IsPowerOfTwo(unsigned value) {
+  return value != 0 && (value & (value - 1)) == 0;
+}
 
-bool IsAligned(std::uint64_t value, unsigned alignment) { return value % alignment == 0; }
+bool IsAligned(std::uint64_t value, unsigned alignment) {
+  return value % alignment == 0;
+}
 
 // O_DIRECT 除了 offset/length，还要求 buffer 地址对齐；不同文件系统与内核版本
 // 对非对齐 buffer 的宽容度不同（有的报 EINVAL，有的静默接受），所以显式校验。
@@ -73,10 +74,8 @@ Status ValidateOptions(const LocalFileOptions& options) {
   if (options.alignment < 512) {
     return Status::Error(ErrorCode::kInvalidArgument, "alignment must be >= 512 bytes");
   }
-  if (options.chunk_bytes == 0 ||
-      options.chunk_bytes > std::numeric_limits<unsigned>::max()) {
-    return Status::Error(ErrorCode::kInvalidArgument,
-                         "chunk_bytes must be in [1, UINT32_MAX]");
+  if (options.chunk_bytes == 0 || options.chunk_bytes > std::numeric_limits<unsigned>::max()) {
+    return Status::Error(ErrorCode::kInvalidArgument, "chunk_bytes must be in [1, UINT32_MAX]");
   }
   if (options.chunk_bytes % options.alignment != 0) {
     return Status::Error(ErrorCode::kInvalidArgument,
@@ -131,8 +130,7 @@ class LocalFile::Impl {
     io::Completion completions[kMaxCompletionBatch];
     const unsigned got = ring->PeekBatch(completions, static_cast<unsigned>(at_most));
     if (got == 0) {
-      return Status::Error(ErrorCode::kIoError,
-                           "io_uring: wait returned without any completion");
+      return Status::Error(ErrorCode::kIoError, "io_uring: wait returned without any completion");
     }
     Status first_error;
     for (unsigned i = 0; i < got; ++i) {
@@ -146,8 +144,7 @@ class LocalFile::Impl {
   Status CheckCompletion(const io::Completion& completion) {
     auto it = in_flight.find(completion.user_data);
     if (it == in_flight.end()) {
-      return Status::Error(ErrorCode::kIoError,
-                           "io_uring: completion for unknown request");
+      return Status::Error(ErrorCode::kIoError, "io_uring: completion for unknown request");
     }
     const unsigned expected = it->second;
     in_flight.erase(it);
@@ -156,9 +153,9 @@ class LocalFile::Impl {
       return ErrnoStatus(-completion.res, "write");
     }
     if (static_cast<unsigned>(completion.res) != expected) {
-      return Status::Error(ErrorCode::kIoError,
-                           "short write: got " + std::to_string(completion.res) + " of " +
-                               std::to_string(expected) + " bytes");
+      return Status::Error(ErrorCode::kIoError, "short write: got " +
+                                                    std::to_string(completion.res) + " of " +
+                                                    std::to_string(expected) + " bytes");
     }
     return Status::OK();
   }
@@ -297,7 +294,9 @@ Status LocalFile::OpenWrite(std::string_view path, const LocalFileOptions& optio
   return Status::OK();
 }
 
-int LocalFile::fd() const { return impl_ ? impl_->fd : -1; }
+int LocalFile::fd() const {
+  return impl_ ? impl_->fd : -1;
+}
 
 Status LocalFile::WriteAt(std::uint64_t offset, std::span<const std::byte> data) {
   if (!impl_) {
@@ -309,10 +308,9 @@ Status LocalFile::WriteAt(std::uint64_t offset, std::span<const std::byte> data)
   }
   if (data.empty()) return Status::OK();
   if (offset != self.next_offset) {
-    return Status::Error(ErrorCode::kInvalidArgument,
-                         "sequential write expected offset " +
-                             std::to_string(self.next_offset) + ", got " +
-                             std::to_string(offset));
+    return Status::Error(ErrorCode::kInvalidArgument, "sequential write expected offset " +
+                                                          std::to_string(self.next_offset) +
+                                                          ", got " + std::to_string(offset));
   }
   if (offset > std::numeric_limits<std::uint64_t>::max() - data.size()) {
     return Status::Error(ErrorCode::kInvalidArgument, "offset + size overflows");
@@ -324,11 +322,11 @@ Status LocalFile::WriteAt(std::uint64_t offset, std::span<const std::byte> data)
                                std::to_string(self.alignment) + " bytes");
     }
     if (!IsAddressAligned(data.data(), self.alignment)) {
-      return Status::Error(
-          ErrorCode::kInvalidArgument,
-          "direct_io requires the buffer address to be aligned to " +
-              std::to_string(self.alignment) + " bytes (got " + HexAddress(data.data()) +
-              "); allocate it with AlignedBuffer / native.aligned_view()");
+      return Status::Error(ErrorCode::kInvalidArgument,
+                           "direct_io requires the buffer address to be aligned to " +
+                               std::to_string(self.alignment) + " bytes (got " +
+                               HexAddress(data.data()) +
+                               "); allocate it with AlignedBuffer / native.aligned_view()");
     }
   }
 
@@ -340,8 +338,8 @@ Status LocalFile::WriteAt(std::uint64_t offset, std::span<const std::byte> data)
     }
     const std::uint64_t piece_offset = offset + written;
     const std::uint64_t id = self.next_request_id++;
-    Status st = self.ring->PrepWrite(self.fd, data.data() + written,
-                                     static_cast<unsigned>(piece), piece_offset, id);
+    Status st = self.ring->PrepWrite(self.fd, data.data() + written, static_cast<unsigned>(piece),
+                                     piece_offset, id);
     if (!st.ok()) return st;
     self.in_flight.emplace(id, static_cast<unsigned>(piece));
     ++self.submitted;
@@ -359,8 +357,7 @@ Status LocalFile::ReadRanges(std::span<const RangeRead> ranges) {
   }
   Impl& self = *impl_;
   if (self.writable) {
-    return Status::Error(ErrorCode::kInvalidArgument,
-                         "file is not opened for reading");
+    return Status::Error(ErrorCode::kInvalidArgument, "file is not opened for reading");
   }
   if (ranges.empty()) return Status::OK();
   if (self.ring == nullptr) {
@@ -374,24 +371,23 @@ Status LocalFile::ReadRanges(std::span<const RangeRead> ranges) {
       return Status::Error(ErrorCode::kInvalidArgument, "read length must be > 0");
     }
     if (range.dst == nullptr) {
-      return Status::Error(ErrorCode::kInvalidArgument,
-                           "read destination must not be null");
+      return Status::Error(ErrorCode::kInvalidArgument, "read destination must not be null");
     }
     if (range.offset > std::numeric_limits<std::uint64_t>::max() - range.length) {
       return Status::Error(ErrorCode::kInvalidArgument, "offset + length overflows");
     }
-    if (self.direct_io && (!IsAligned(range.offset, self.alignment) ||
-                           !IsAligned(range.length, self.alignment))) {
+    if (self.direct_io &&
+        (!IsAligned(range.offset, self.alignment) || !IsAligned(range.length, self.alignment))) {
       return Status::Error(ErrorCode::kInvalidArgument,
                            "direct_io requires offset and length to be aligned to " +
                                std::to_string(self.alignment) + " bytes");
     }
     if (self.direct_io && !IsAddressAligned(range.dst, self.alignment)) {
-      return Status::Error(
-          ErrorCode::kInvalidArgument,
-          "direct_io requires the destination buffer address to be aligned to " +
-              std::to_string(self.alignment) + " bytes (got " + HexAddress(range.dst) +
-              "); allocate it with AlignedBuffer / native.aligned_view()");
+      return Status::Error(ErrorCode::kInvalidArgument,
+                           "direct_io requires the destination buffer address to be aligned to " +
+                               std::to_string(self.alignment) + " bytes (got " +
+                               HexAddress(range.dst) +
+                               "); allocate it with AlignedBuffer / native.aligned_view()");
     }
     ops.push_back(ReadOp{self.fd, range.offset, range.length, range.dst});
   }
@@ -403,10 +399,10 @@ Status LocalFile::ReadRanges(std::span<const RangeRead> ranges) {
   for (std::size_t i = 0; i < results.size(); ++i) {
     if (!results[i].status.ok()) return results[i].status;
     if (results[i].bytes != ranges[i].length) {
-      return Status::Error(ErrorCode::kIoError,
-                           "short read at offset " + std::to_string(ranges[i].offset) +
-                               ": got " + std::to_string(results[i].bytes) + " of " +
-                               std::to_string(ranges[i].length) + " bytes");
+      return Status::Error(ErrorCode::kIoError, "short read at offset " +
+                                                    std::to_string(ranges[i].offset) + ": got " +
+                                                    std::to_string(results[i].bytes) + " of " +
+                                                    std::to_string(ranges[i].length) + " bytes");
     }
   }
   return Status::OK();
@@ -420,7 +416,9 @@ Status LocalFile::Sync(bool fsync) {
   return impl_->SyncInternal(fsync);
 }
 
-Status LocalFile::Sync() { return Sync(impl_ ? impl_->fsync_on_sync : false); }
+Status LocalFile::Sync() {
+  return Sync(impl_ ? impl_->fsync_on_sync : false);
+}
 
 Status LocalFile::Close() {
   if (!impl_) return Status::OK();
@@ -482,8 +480,7 @@ Status ReadMany(io::Ring* ring, std::span<const ReadOp> ops, std::vector<ReadRes
     io::Completion completions[kMaxCompletionBatch];
     std::size_t collected = 0;
     while (collected < batch) {
-      const unsigned got =
-          ring->PeekBatch(completions, static_cast<unsigned>(batch - collected));
+      const unsigned got = ring->PeekBatch(completions, static_cast<unsigned>(batch - collected));
       if (got == 0) {
         CKPT_RETURN_IF_ERROR(ring->SubmitAndWait(1));
         continue;
@@ -578,12 +575,12 @@ Status WriteFile(std::string_view path, std::span<const Chunk> chunks,
     }
 
     if (!last) {
-      return fail(Status::Error(
-          ErrorCode::kInvalidArgument,
-          "direct_io requires every non-final chunk to be offset/size/buffer-address "
-          "aligned to " +
-              std::to_string(options.alignment) + " bytes (chunk " + std::to_string(i) +
-              ", buffer " + HexAddress(chunk.data) + ")"));
+      return fail(
+          Status::Error(ErrorCode::kInvalidArgument,
+                        "direct_io requires every non-final chunk to be offset/size/buffer-address "
+                        "aligned to " +
+                            std::to_string(options.alignment) + " bytes (chunk " +
+                            std::to_string(i) + ", buffer " + HexAddress(chunk.data) + ")"));
     }
 
     // 最后一段：可能是长度不足一块，也可能只是 buffer 地址/起点没对齐。统一拷进
@@ -645,7 +642,9 @@ Status FsyncDir(std::string_view path) {
   return st;
 }
 
-AlignedBuffer::~AlignedBuffer() { std::free(data_); }
+AlignedBuffer::~AlignedBuffer() {
+  std::free(data_);
+}
 
 AlignedBuffer::AlignedBuffer(AlignedBuffer&& other) noexcept
     : data_(other.data_), size_(other.size_) {

@@ -131,8 +131,8 @@ load ≈ 500 MiB/s、峰值 RSS ≈ 240 MiB。
 | 多 rank | `sim.merge_rank_versions()` test-only 汇总旁路 | 每 rank 独立上传，**没有汇总**，rank 0 只 list |
 | 全局覆盖校验 | 在 rank0 的旁路里做 | 在**恢复端**合并索引后做 |
 
-上传侧已经落地：**代际隔离与 fence**（`step_N/<gen>/rank_r/`，GEN 用 S3 条件写做
-CAS，落后写者写不了 L2、旧代提交不了 L3 —— 规格见 `docs/generation.md`）、
+上传侧已经落地：**代际隔离与 fence**（`step_N/<gen>/rank_r/`，`STATUS` 用 S3 条件写做
+CAS，落后写者写不了 L2、旧代提交不了 L3 —— 规格见 `docs/design/generation-and-fence.md`）、
 **大文件分块流式上传**（条件挂在 `CompleteMultipartUpload` 上）、**条件写原语与端点
 能力探针**（`tests/test_conditional.py` / `tests/test_generation.py`）。**上传成功后
 的本地清理**（最新 1 代留作热副本）与**对象存储侧的有界保留**见「回收链路」一节的
@@ -181,7 +181,7 @@ CAS，落后写者写不了 L2、旧代提交不了 L3 —— 规格见 `docs/ge
 collective 就是死锁。现在改为**一次 `all-reduce(MAX)` 统一裁决** —— 本地原因只是输入，
 任一 rank 报「开不了新一代」则全体一致地 `SKIP` / `FORCE_WAIT`。
 
-- 规格与落地偏差：`docs/gate.md`；用例：`tests/test_gate.py`（15 条，同进程
+- 规格与设计细节：`docs/design/snapshot-gate.md`；用例：`tests/test_gate.py`（15 条，同进程
   `dist.ThreadedCollective` 并发多 rank）。
 - 已锁住：「rank 1 池满、rank 0 空闲」⇒ 全体 `SKIP` 且 rank 0 一个字节都不分配；
   裁决序列逐 step 相等；`MachineStats.skipped/forced` 各 rank 相等；

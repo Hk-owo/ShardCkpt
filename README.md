@@ -272,7 +272,7 @@ report = ckpt.load_checkpoint(s3, local_root="/ckpt/rank_0", step=42, device="cu
 # report.source == "local" 或 "object"，report.download_bytes 对应 0 或下载字节数
 ```
 
-> 详细协议、失败模式矩阵与探针规格见 [`docs/implemented/generation.md`](docs/implemented/generation.md)。
+> 详细协议、失败模式矩阵与探针规格见 [`docs/design/generation-and-fence.md`](docs/design/generation-and-fence.md) 与 [ADR-0002](docs/adr/0002-single-status-cas-and-generation-fencing.md)。
 
 ---
 
@@ -315,7 +315,7 @@ with GcWorker("/ckpt/rank_0", s3, rank=0, interval=60.0) as worker:
     ...  # 可观测 worker.reports / worker.last_error
 ```
 
-> 详细规格见 [`docs/implemented/gc.md`](docs/implemented/gc.md)。待补全功能：「每 M 步永久归档一份」与 `save_async` 失败重传队列。
+> 详细规格见 [`docs/design/gc-and-retention.md`](docs/design/gc-and-retention.md) 与 [ADR-0003](docs/adr/0003-lease-free-gc-and-hot-local-recovery-window.md)。待补全功能：「每 M 步永久归档一份」（见 [`docs/architecture/roadmap.md`](docs/architecture/roadmap.md)）。
 
 ---
 
@@ -394,7 +394,7 @@ SNAPSHOTTING ──d2h_done()──> PERSISTING ──persist_ok()──> COMMIT
 - **三项关键语义**：
   1. `SNAPSHOTTING` 失败进入 `DROPPED`（未触碰存储，无需清理目录），写盘后失败进 `ABORTED`；
   2. buffer 仅在 `COMMITTED` / `ABORTED` / `DROPPED` 三个终态精确归还一次；
-  3. **跨 rank 一致门闸**：多 rank 场景下 `trigger()` 将各 rank 的在途代数与池状态通过 [`dist/`](dist/__init__.py) 执行一次 `all_reduce(MAX)` 得出统一裁决（`START` / `SKIP` / `FORCE_WAIT`）。详细规格见 [`docs/implemented/gate.md`](docs/implemented/gate.md)；异步后台进程设计见 [`docs/planned/save_async.md`](docs/planned/save_async.md)。
+  3. **跨 rank 一致门闸**：多 rank 场景下 `trigger()` 将各 rank 的在途代数与池状态通过 [`dist/`](dist/__init__.py) 执行一次 `all_reduce(MAX)` 得出统一裁决（`START` / `SKIP` / `FORCE_WAIT`）。详细规格见 [`docs/design/snapshot-gate.md`](docs/design/snapshot-gate.md)；异步后台进程设计见 [`docs/design/save-async.md`](docs/design/save-async.md)。
 
 ---
 
@@ -448,18 +448,29 @@ native.read_file_ranges("step_12000/__3_0.distcp", [(0, 4096, 0), (16384, 4096, 
 .venv/bin/python -m pytest tests/sim -m workload -s
 
 # 3. C++ 单元测试（要在支持 O_DIRECT 的真实文件系统上跑可显式指定 TMPDIR）
-TMPDIR=$PWD/build/tmp ctest --test-dir build --output-on-failure
+mkdir -p build/tmp && TMPDIR=$PWD/build/tmp ctest --test-dir build --output-on-failure
+
+# 4. 代码检查、AST 架构测试与文档链接校验
+ruff check .
+clang-format --dry-run --Werror include/ckpt/*.hpp include/ckpt/*/*.hpp src/*/*.cpp src/*/*/*.cpp bindings/*.cpp tests/cpp/*.cpp
+.venv/bin/python -m pytest -m arch -v
+.venv/bin/python scripts/check_docs.py
 ```
 
 ### 相关文档
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/README.md`](docs/README.md) | 设计与计划文档目录总览（含目录分类与完成进度分类） |
-| [`docs/implemented/generation.md`](docs/implemented/generation.md) | S3 单点 `STATUS` 代际隔离、fence 协议与失败模式矩阵（已完成） |
-| [`docs/implemented/gc.md`](docs/implemented/gc.md) | 本地与远端 GC 判据、安全删除顺序与有界保留规格（已完成） |
-| [`docs/implemented/gate.md`](docs/implemented/gate.md) | 跨 rank 一致门闸设计与实现偏差（已完成） |
-| [`docs/implemented/recovery_and_coordination.md`](docs/implemented/recovery_and_coordination.md) | 崩溃恢复补全（R1-R16a）与提交协调监控（C1-C4）统一计划（已完成） |
-| [`docs/planned/save_async.md`](docs/planned/save_async.md) | 异步保存进程分离设计规格（M0–M3 已实现，M4 可选优化） |
+| [`docs/README.md`](docs/README.md) | 文档总索引（架构导航、子系统设计、ADR 索引与路线图） |
+| [`docs/architecture/overview.md`](docs/architecture/overview.md) | 系统总体架构、分层依赖、存储格式规范与端到端流程 |
+| [`docs/architecture/roadmap.md`](docs/architecture/roadmap.md) | 实现状态矩阵、M4 可选优化与后续演进路线 |
+| [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录（ADR-0001 至 ADR-0010）索引与模板 |
+| [`docs/design/planner-and-format.md`](docs/design/planner-and-format.md) | 核心数据模型、`.metadata` 格式、读写计划与 DTensor 适配 |
+| [`docs/design/local-io-and-integrity.md`](docs/design/local-io-and-integrity.md) | C++ `io_uring` / `O_DIRECT` 内核、`pybind11` 绑定与双层 CRC 校验 |
+| [`docs/design/snapshot-gate.md`](docs/design/snapshot-gate.md) | 设备搬运、Pinned 池、快照状态机与跨 rank 一致门闸 |
+| [`docs/design/save-async.md`](docs/design/save-async.md) | 异步保存三层分离架构（M0–M3 已实现，M4 可选优化） |
+| [`docs/design/generation-and-fence.md`](docs/design/generation-and-fence.md) | S3 单点 `STATUS` 代际隔离、fence 协议与失败模式矩阵 |
+| [`docs/design/gc-and-retention.md`](docs/design/gc-and-retention.md) | 本地与远端 GC 判据、三类动态保护集与有界保留 |
+| [`docs/design/recovery-and-coordination.md`](docs/design/recovery-and-coordination.md) | 崩溃恢复闭环（R1–R16b）、轮次隔离与提交协调监控（C1–C4） |
 | [`tests/sim/README.md`](tests/sim/README.md) | 仿真测试方案、覆盖矩阵与待补全清单 |
 | [`tests/fixtures/README.md`](tests/fixtures/README.md) | 确定性测试数据集生成器用法（`make_data.py`） |

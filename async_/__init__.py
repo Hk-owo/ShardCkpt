@@ -264,7 +264,7 @@ class Tensor:
         raw = np.frombuffer(self.tobytes(), dtype=numpy_dtype(self._dtype))
         return raw.reshape(self._shape).copy()
 
-    def to(self, device: "str | Device") -> "Tensor":
+    def to(self, device: str | Device) -> Tensor:
         """迁移到另一个设备；同设备直接返回自身。"""
         target = Device.parse(device)
         if target == self._device:

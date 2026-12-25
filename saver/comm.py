@@ -22,13 +22,14 @@ import socket
 import threading
 import time
 import uuid
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 from core import PlanError
 from core.region import Interval, Region, numel
-from dist import CollectiveError, DEFAULT_TIMEOUT
+from dist import DEFAULT_TIMEOUT, CollectiveError
 from planner.save_plan import ShardSource
 from saver.config import CommEndpoint
 from saver.protocol import ProtocolError, recv_msg, send_msg
@@ -231,8 +232,8 @@ def _extent_key(src: Mapping[str, Any]) -> str:
 
 def _parse_extent(key: str) -> tuple[str, Any]:
     if key.startswith("F:"):
-        _, s, l = key.split(":")
-        return "flat", (int(s), int(l))
+        _, s, length = key.split(":")
+        return "flat", (int(s), int(length))
     _, off_s, shp_s = key.split(":")
     offs = tuple(int(v) for v in off_s.split(","))
     shps = tuple(int(v) for v in shp_s.split(","))
@@ -553,7 +554,7 @@ class NodeCommServer:
             world_size=self.config.world_size,
         )
 
-    def bind(self) -> "NodeCommServer":
+    def bind(self) -> NodeCommServer:
         """仅绑定监听套接字（先 bind 再 connect_tree，避免多节点启动竞态）。"""
         if self._local_srv is not None:
             return self
@@ -569,7 +570,7 @@ class NodeCommServer:
             self._bound_ext_address = (bhost, int(bport))
         return self
 
-    def start(self) -> "NodeCommServer":
+    def start(self) -> NodeCommServer:
         if self._started:
             return self
         self.bind()
@@ -596,7 +597,7 @@ class NodeCommServer:
             thread.join(timeout=5.0)
         self._cleanup_sockets()
 
-    def __enter__(self) -> "NodeCommServer":
+    def __enter__(self) -> NodeCommServer:
         return self.start()
 
     def __exit__(self, *exc_info: object) -> bool:
@@ -1386,7 +1387,7 @@ class NodeCommClient:
         if self._reader is not threading.current_thread():
             self._reader.join(timeout=2.0)
 
-    def __enter__(self) -> "NodeCommClient":
+    def __enter__(self) -> NodeCommClient:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:
@@ -1699,7 +1700,7 @@ class NodeComm:
         self._clients.clear()
         self._server.close()
 
-    def __enter__(self) -> "NodeComm":
+    def __enter__(self) -> NodeComm:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:
@@ -1748,7 +1749,7 @@ class NodeCommProcess:
             self._proc.kill()
             self._proc.join(timeout=2.0)
 
-    def __enter__(self) -> "NodeCommProcess":
+    def __enter__(self) -> NodeCommProcess:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:

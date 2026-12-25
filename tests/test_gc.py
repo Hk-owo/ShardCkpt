@@ -16,14 +16,14 @@ from __future__ import annotations
 import time
 
 import pytest
+import sim
 
 import api as ckpt
-import sim
 from commit.gc import (
     COMMITTED,
     LOCAL,
-    NOT_UPLOADED,
     NO_NEWER_VERSION,
+    NOT_UPLOADED,
     RECOVERY_COPY,
     REMOTE,
     REMOTE_READ_ONLY,
@@ -32,8 +32,8 @@ from commit.gc import (
     UPLOADED,
     GcWorker,
     collect,
+    plan,
 )
-from commit.gc import plan
 from commit.local import version_key
 from storage.base import StorageBackend, StorageError
 from storage.local import LocalStorage
@@ -673,8 +673,9 @@ def test_stale_generation_delete_order_is_rank_commit_then_data(state, tmp_path)
 
 def test_read_only_remote_is_listed_but_never_deleted(state, tmp_path) -> None:
     """只读端点：远端候选一律跳过（``remote_read_only``），一个对象都不删。"""
-    from storage.object import S3Config, S3Storage
     import s3_stub
+
+    from storage.object import S3Config, S3Storage
 
     with s3_stub.start() as server:
         config = dict(
