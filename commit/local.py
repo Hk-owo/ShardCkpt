@@ -187,11 +187,21 @@ def write_commit(storage: StorageBackend, record: CommitRecord) -> None:
 
 def read_commit(storage: StorageBackend, step: int) -> CommitRecord | None:
     """读某个版本的 COMMIT；不存在（未提交）返回 None。"""
+    key = f"{version_key(step)}/{COMMIT_FILE}"
     try:
-        payload = storage.read(f"{version_key(step)}/{COMMIT_FILE}")
+        payload = storage.read(key)
     except ObjectNotFoundError:
         return None
-    return CommitRecord.loads(payload.decode("utf-8"))
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise FormatError(f"{key}: not valid UTF-8: {exc}") from exc
+    record = CommitRecord.loads(text)
+    if record.step != step:
+        raise FormatError(
+            f"{key}: COMMIT records step {record.step}, expected {step}"
+        )
+    return record
 
 
 def committed_steps(storage: StorageBackend) -> list[int]:

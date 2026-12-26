@@ -77,14 +77,8 @@ def _fsync_dir(path: Path) -> None:
 
 
 def _temp_path(path: Path) -> Path:
-    """临时文件名：``<final>.tmp.<pid>.<序号>``，与 C++ ``MakeTempPath`` 逐字一致。
-
-    临时文件必须和目标文件同目录，rename 才是原子的；pid + 进程内自增序号让
-    并发写同一路径的两个写者各写各的临时文件，最后由 rename 决出胜者。
-    固定名字（``<final>.tmp``）会让两个写者交错写进同一个文件，rename 之后
-    可能得到一份混合内容。
-    """
-    return path.with_name(f"{path.name}.tmp.{os.getpid()}.{next(_TEMP_COUNTER)}")
+    """临时文件名：``<final>.tmp.py.<pid>.<序号>``，与 C++ ``.tmp.native.`` 命名空间严格隔离（P1-17）。"""
+    return path.with_name(f"{path.name}.tmp.py.{os.getpid()}.{next(_TEMP_COUNTER)}")
 
 
 def _address_of(buffer: Any) -> int | None:

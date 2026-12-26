@@ -287,9 +287,18 @@ def _locate(
                 f"{fqn}: 第 {dim} 维被 Shard 了两次；DTensor 不会产生这种 placements"
             )
         sharded.add(dim)
-        part = split(shape, dim, index, count)
-        offsets[dim] = part.offsets[dim]
-        sizes[dim] = part.shape[dim]
+        # P2-01：与 PyTorch DTensor Shard(dim) / torch.chunk 向上取整分块语义严格一致
+        dim_size = shape[dim]
+        chunk_size = (dim_size + count - 1) // count
+        start = min(index * chunk_size, dim_size)
+        end = min(start + chunk_size, dim_size)
+        length = end - start
+        if length <= 0:
+            raise DTensorAdapterError(
+                f"{fqn}: 第 {dim} 维大小 {dim_size} 按 {count} 份 chunk 切分后 rank {index} 为空分片"
+            )
+        offsets[dim] = start
+        sizes[dim] = length
 
     return Region(tuple(offsets), tuple(sizes)), n_replicas, replica_index
 

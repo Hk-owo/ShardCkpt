@@ -97,42 +97,42 @@ def recv_msg(
     header_parts: list[bytes] = []
     header_len = 0
     fds: list[int] = []
-    while header_len < _HEADER_STRUCT.size:
-        try:
-            chunk, new_fds, _flags, _addr = socket.recv_fds(
-                sock, _HEADER_STRUCT.size - header_len, max_fds
-            )
-        except InterruptedError:
-            continue
-        if new_fds:
-            fds.extend(new_fds)
-        if not chunk:
-            for fd in fds:
-                _safe_close_fd(fd)
-            if header_len == 0:
-                return None
-            raise EOFError("unexpected EOF while reading frame header")
-        header_parts.append(chunk)
-        header_len += len(chunk)
-
-    header = b"".join(header_parts)
-    (length,) = _HEADER_STRUCT.unpack(header)
-    if length > _MAX_FRAME_BYTES:
-        for fd in fds:
-            _safe_close_fd(fd)
-        raise ProtocolError(f"incoming frame too large: {length} bytes")
+    # P1-12：全帧接收覆盖 try/except，任何超时/OSError/MSG_CTRUNC 都确保释放已收到的 SCM_RIGHTS fd
     try:
+        while header_len < _HEADER_STRUCT.size:
+            try:
+                chunk, new_fds, flags, _addr = socket.recv_fds(
+                    sock, _HEADER_STRUCT.size - header_len, max_fds
+                )
+            except InterruptedError:
+                continue
+            if new_fds:
+                fds.extend(new_fds)
+            if flags & getattr(socket, "MSG_CTRUNC", 0):
+                raise ProtocolError("ancillary control data truncated (MSG_CTRUNC)")
+            if not chunk:
+                for fd in fds:
+                    _safe_close_fd(fd)
+                fds.clear()
+                if header_len == 0:
+                    return None
+                raise EOFError("unexpected EOF while reading frame header")
+            header_parts.append(chunk)
+            header_len += len(chunk)
+
+        header = b"".join(header_parts)
+        (length,) = _HEADER_STRUCT.unpack(header)
+        if length > _MAX_FRAME_BYTES:
+            raise ProtocolError(f"incoming frame too large: {length} bytes")
         body = _recv_exact(sock, length) if length else b"{}"
         data = json.loads(body.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ProtocolError(f"expected JSON object frame, got {type(data).__name__}")
+        return data, fds
     except BaseException:
         for fd in fds:
             _safe_close_fd(fd)
         raise
-    if not isinstance(data, dict):
-        for fd in fds:
-            _safe_close_fd(fd)
-        raise ProtocolError(f"expected JSON object frame, got {type(data).__name__}")
-    return data, fds
 
 
 def _safe_close_fd(fd: int) -> None:

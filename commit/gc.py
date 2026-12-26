@@ -659,19 +659,30 @@ def cleanup_stale_multipart_uploads(
     for upload in list_fn(""):
         reason: str | None = None
         match = _STEP_GEN_KEY_RE.match(upload.key)
-        if match:
-            up_step = int(match.group(1))
-            up_gen = match.group(2)
-            if up_step in protected:
+        if not match:
+            # P1-08：无法解析为当前作用域内 step_N/gen_.../ 的上传一律跳过，严禁跨 run 误杀
+            continue
+        up_step = int(match.group(1))
+        up_gen = match.group(2)
+        if up_step in protected:
+            continue
+        if up_step in doomed_steps or (
+            max_committed_step is not None and up_step < max_committed_step
+        ):
+            reason = SUPERSEDED
+        elif up_gen in doomed_gens.get(up_step, set()):
+            reason = STALE_GENERATION
+        elif up_step in live_gens and up_gen not in live_gens[up_step]:
+            # P1-08：再次读最新 STATUS，防止误杀快照之后新开的更高 seq active generation
+            try:
+                latest_st = read_status(scoped, up_step)
+                up_seq = Generation.parse(up_gen, step=up_step).seq
+            except Exception:
+                latest_st = None
+                up_seq = -1
+            if latest_st is not None and up_seq >= latest_st.generation.seq:
                 continue
-            if up_step in doomed_steps or (
-                max_committed_step is not None and up_step < max_committed_step
-            ):
-                reason = SUPERSEDED
-            elif up_gen in doomed_gens.get(up_step, set()):
-                reason = STALE_GENERATION
-            elif up_step in live_gens and up_gen not in live_gens[up_step]:
-                reason = STALE_GENERATION
+            reason = STALE_GENERATION
         if reason is None:
             initiated = upload.initiated
             if initiated.tzinfo is None:
@@ -743,6 +754,7 @@ def collect(
     versions: set[int] = set()
     current: dict[int, str | None] = {}
     pointer: dict[int, str] = {}
+    status_snapshots: dict[int, StepStatus] = {}
     unknown: set[int] = set()
     for step in sorted(layout.status_steps):
         status = _read_step_status(scoped, step)
@@ -750,6 +762,7 @@ def collect(
             unknown.add(step)
             continue
         assert isinstance(status, StepStatus)
+        status_snapshots[step] = status
         pointer[step] = status.generation.id
         if status.committed is not None:
             versions.add(step)
@@ -789,6 +802,29 @@ def collect(
                     # 只读端点：list 能看、delete 不能做。远端一个对象都不动。
                     skipped.append((REMOTE, candidate.step, REMOTE_READ_ONLY))
                     continue
+                # P0-07：整步远端残片删除前，必须对原 STATUS ETag 做条件 CAS fence，
+                # 防止并发刚完成 L3 提交的版本被旧 GC 快照无条件误删！
+                if candidate.generation is None and candidate.step in status_snapshots:
+                    snap = status_snapshots[candidate.step]
+                    if snap.committed is None and snap.etag:
+                        put_if_match = getattr(scoped, "put_if_match", None)
+                        if callable(put_if_match):
+                            fenced_status = StepStatus(
+                                step=snap.step,
+                                generation=snap.generation.next(writer="gc000000"),
+                                ranks=snap.ranks,
+                                committed=None,
+                                etag=snap.etag,
+                            )
+                            outcome = put_if_match(
+                                status_key(snap.step),
+                                fenced_status.dumps().encode("utf-8"),
+                                snap.etag,
+                            )
+                            if not outcome.written:
+                                # STATUS 已被并发修改（如刚完成 L3 提交或新开代），放弃本轮删除
+                                skipped.append((REMOTE, candidate.step, "status_changed"))
+                                continue
                 count = _delete_remote_prefix(
                     scoped, candidate.step, keys, generation=candidate.generation
                 )

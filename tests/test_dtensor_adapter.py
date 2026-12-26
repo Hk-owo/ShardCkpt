@@ -105,11 +105,13 @@ def test_shard_on_1d_mesh_maps_to_split_region() -> None:
 
 
 def test_uneven_split_follows_the_fsdp_rule() -> None:
-    """10 切 4 份 → 前两份各多一个（与 torch.chunk / FSDP2 一致）。"""
+    """10 切 4 份 → PyTorch torch.chunk / DTensor Shard(dim) 向上取整分块语义：(3, 3, 3, 1)。"""
     array = make_array((10, 3))
+    expected = [(0, 3), (3, 3), (6, 3), (9, 1)]
     seen = []
-    for index in range(4):
-        region = split(array.shape, 0, index, 4)
+    sizes = []
+    for index, (off, size) in enumerate(expected):
+        region = Region((off, 0), (size, 3))
         shard = describe(
             "w",
             FakeDTensor(
@@ -122,14 +124,10 @@ def test_uneven_split_follows_the_fsdp_rule() -> None:
         )
         assert shard.region == region
         seen.append(shard.region.offsets[0])
+        sizes.append(shard.region.shape[0])
 
-    assert seen == [0, 3, 6, 8]
-    assert [region.shape[0] for region in (split(array.shape, 0, i, 4) for i in range(4))] == [
-        3,
-        3,
-        2,
-        2,
-    ]
+    assert seen == [0, 3, 6, 9]
+    assert sizes == [3, 3, 3, 1]
 
 
 def test_negative_shard_dim_is_normalized() -> None:
@@ -205,14 +203,14 @@ def test_fully_sharded_two_dimensional_block() -> None:
         FakeDTensor(
             array.shape,
             array.dtype,
-            array[:2, 5:7],
+            array[3:5, 6:7],
             (Shard(0), Shard(1)),
             FakeMesh((2, 3), (1, 2)),
         ),
     )
 
-    # dim0 切 2 → 3/2，取第 1 份；dim1 切 3 → 3/2/2，取第 2 份
-    assert shard.region == Region((3, 5), (2, 2))
+    # PyTorch torch.chunk 语义：dim0 切 2 → 3/2，取第 1 份；dim1 切 3 → 3/3/1，取第 2 份
+    assert shard.region == Region((3, 6), (2, 1))
     assert shard.source.n_replicas == 1
 
 

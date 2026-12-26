@@ -727,7 +727,8 @@ def test_in_flight_generation_is_kept_when_the_commit_lags(state, tmp_path) -> N
     _upload_generation(local, remote, 5, gen1)
     _finalize(remote, 5)
 
-    _save(state, local, 5)  # 同 step 重存：本地目录换成新数据
+    ckpt.delete_local_version(local, 5)
+    _save(state, local, 5)  # 同 step 重存：清旧目录后写入新数据
     gen2 = ckpt.begin_upload(remote, step=5, ranks=[0])
     _upload_generation(local, remote, 5, gen2)  # 传完但还没提交 L3
 
@@ -759,6 +760,7 @@ def test_local_copy_of_the_new_attempt_is_not_treated_as_uploaded(
     _upload_generation(local, remote, 5, gen1)
     _finalize(remote, 5)
 
+    ckpt.delete_local_version(local, 5)
     _save(state, local, 5)  # 重存：本地目录换成新数据，还没上传
     gen2 = ckpt.begin_upload(remote, step=5, ranks=[0])
 
@@ -778,6 +780,7 @@ def test_missing_status_falls_back_to_the_newest_directory(state, tmp_path) -> N
     gen1 = ckpt.begin_upload(remote, step=5, ranks=[0])
     _upload_generation(local, remote, 5, gen1)
     _finalize(remote, 5)
+    ckpt.delete_local_version(local, 5)
     _save(state, local, 5)
     gen2 = ckpt.begin_upload(remote, step=5, ranks=[0])
     _upload_generation(local, remote, 5, gen2)
@@ -799,6 +802,7 @@ def test_corrupted_status_keeps_everything(state, tmp_path) -> None:
     gen1 = ckpt.begin_upload(remote, step=5, ranks=[0])
     _upload_generation(local, remote, 5, gen1)
     _finalize(remote, 5)
+    ckpt.delete_local_version(local, 5)
     _save(state, local, 5)
     gen2 = ckpt.begin_upload(remote, step=5, ranks=[0])
     _upload_generation(local, remote, 5, gen2)
@@ -844,6 +848,7 @@ def test_finalize_reclaims_the_previous_generation(state, tmp_path) -> None:
     gen1 = ckpt.begin_upload(remote, step=5, ranks=[0])
     _upload_generation(local, remote, 5, gen1)
 
+    ckpt.delete_local_version(local, 5)
     _save(state, local, 5)
     gen2 = ckpt.begin_upload(remote, step=5, ranks=[0])
     _upload_generation(local, remote, 5, gen2)
@@ -882,6 +887,7 @@ def test_finalize_succeeds_even_when_reclaim_fails(state, tmp_path, monkeypatch)
     gen1 = ckpt.begin_upload(remote, step=5, ranks=[0])
     _upload_generation(local, remote, 5, gen1)
 
+    ckpt.delete_local_version(local, 5)
     _save(state, local, 5)
     gen2 = ckpt.begin_upload(remote, step=5, ranks=[0])
     _upload_generation(local, remote, 5, gen2)

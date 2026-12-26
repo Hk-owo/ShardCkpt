@@ -75,7 +75,7 @@ class ObjectStore:
     """进程内对象表，服务与断言共用。"""
 
     def __init__(self) -> None:
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.objects: dict[str, bytes] = {}
         # upload_id -> {part_number: bytes}，complete 后合成 objects 里的对象
         self.uploads: dict[str, dict[int, bytes]] = {}
@@ -170,15 +170,16 @@ def _make_handler(store: ObjectStore) -> type[BaseHTTPRequestHandler]:
                 return
 
             payload = self.rfile.read(length) if length else b""
+            # P3-02：条件判定、校验和记录与对象写入必须在同一把锁内原子执行，
+            # 且条件失败(412)时绝不覆盖既有对象的 checksum 记录！
             with store.lock:
                 existing = store.objects.get(key)
-            if self._precondition_failed(
-                key, _etag(existing) if existing is not None else None
-            ):
-                return
-            if not self._verify_checksum(key, payload, required=store.require_checksum):
-                return
-            with store.lock:
+                if self._precondition_failed(
+                    key, _etag(existing) if existing is not None else None
+                ):
+                    return
+                if not self._verify_checksum(key, payload, required=store.require_checksum):
+                    return
                 store.objects[key] = payload
             self._send(200, b"", etag=_etag(payload))
 

@@ -167,12 +167,14 @@ class PinnedBufferPool(BufferPool):
     def closed(self) -> bool:
         return self._closed
 
-    def has_free(self) -> bool:
-        """门闸判定：还有空闲块，或者还能扩容。"""
+    def has_free(self, nbytes: int = 0) -> bool:
+        """门闸判定：存在容量 >= ``nbytes`` 的空闲块，或池还能扩容出该块（P0-10）。"""
         with self._cond:
             if self._closed:
                 return False
-            return bool(self._free) or self._can_grow(self.chunk_bytes)
+            if self._best_fit(nbytes) is not None:
+                return True
+            return self._can_grow(self._chunk_capacity(nbytes))
 
     # --- 借还 ---------------------------------------------------------------
     def acquire(self, nbytes: int) -> PinnedBuffer:
@@ -180,6 +182,12 @@ class PinnedBufferPool(BufferPool):
         if nbytes < 0:
             raise ValueError(f"nbytes must be >= 0, got {nbytes}")
         with self._cond:
+            needed_capacity = self._chunk_capacity(nbytes)
+            if self.max_bytes is not None and needed_capacity > self.max_bytes:
+                raise PoolError(
+                    f"请求 {nbytes} 字节（对齐容量 {needed_capacity}）超过池上限 "
+                    f"max_bytes={self.max_bytes}，永远不可能满足"
+                )
             while True:
                 if self._closed:
                     raise PoolError("池已关闭")

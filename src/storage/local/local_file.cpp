@@ -88,10 +88,11 @@ Status ValidateOptions(const LocalFileOptions& options) {
 }
 
 // 临时文件放在目标文件同目录，rename 才是原子的。
+// P1-17：独立命名空间 .tmp.native.<pid>.<counter>，与 Python 侧隔离，避免冲突。
 std::string MakeTempPath(std::string_view path) {
   static std::atomic<std::uint64_t> counter{0};
   std::string temp(path);
-  temp += ".tmp.";
+  temp += ".tmp.native.";
   temp += std::to_string(::getpid());
   temp += '.';
   temp += std::to_string(counter.fetch_add(1, std::memory_order_relaxed));

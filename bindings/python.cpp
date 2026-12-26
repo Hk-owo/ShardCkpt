@@ -212,7 +212,7 @@ class PyLocalFile {
   // 批量随机读：ranges 是 (offset, length, dst_offset) 三元组序列，数据直接落进
   // 调用方的 buffer（staging 块），全程零拷贝。
   void ReadRanges(const py::sequence& ranges, py::object buffer) {
-    EnsureOwnerThread();
+    EnsureOpen();
     WritableBuffer target(buffer);
     const std::vector<ckpt::storage::RangeRead> raw = BuildRangeReads(ranges, target.bytes());
 
@@ -225,9 +225,12 @@ class PyLocalFile {
   }
 
   void WriteAt(std::uint64_t offset, py::object data) {
-    EnsureOwnerThread();
-    SimpleBuffer buffer(data);
-    auto bytes = buffer.bytes();
+    EnsureOpen();
+    // P0-12：持有 Py_buffer guard 直到 Sync/Close 收完全部 CQE，
+    // 防止可变 buffer（如 bytearray）在异步写期间被 resize 或移动内存地址。
+    auto buffer = std::make_unique<SimpleBuffer>(data);
+    auto bytes = buffer->bytes();
+    keepalive_.push_back(std::move(buffer));
 
     Status status;
     {
@@ -235,19 +238,19 @@ class PyLocalFile {
       status = file_->WriteAt(offset, bytes);
     }
     Check(status);
-    // 零拷贝：C++ 侧没有复制这段内存，Sync() 之前不能让它被回收
-    keepalive_.push_back(std::move(data));
   }
 
   void Sync(bool fsync) {
-    EnsureOwnerThread();
+    EnsureOpen();
     Status status;
     {
       py::gil_scoped_release release;
       status = file_->Sync(fsync);
     }
+    if (status.ok()) {
+      keepalive_.clear();
+    }
     Check(status);
-    keepalive_.clear();
   }
 
   void Close() {
@@ -258,9 +261,19 @@ class PyLocalFile {
       py::gil_scoped_release release;
       status = file_->Close();
     }
-    keepalive_.clear();
     file_.reset();
+    keepalive_.clear();
     Check(status);
+  }
+
+  ~PyLocalFile() {
+    // P0-12：显式析构顺序——先关闭并排空原生 io_uring 队列，再释放 Py_buffer guard
+    if (file_) {
+      py::gil_scoped_release release;
+      (void)file_->Close();
+      file_.reset();
+    }
+    keepalive_.clear();
   }
 
  private:
@@ -275,10 +288,17 @@ class PyLocalFile {
     }
   }
 
+  void EnsureOpen() const {
+    EnsureOwnerThread();
+    if (!file_) {
+      throw py::value_error("I/O operation on closed LocalFile");
+    }
+  }
+
   std::string path_;
   std::unique_ptr<LocalFile> file_;
   std::thread::id owner_;
-  std::vector<py::object> keepalive_;
+  std::vector<std::unique_ptr<SimpleBuffer>> keepalive_;
 };
 
 std::shared_ptr<PyLocalFile> LocalFileOpenWrite(const std::string& path, bool direct_io,
@@ -381,7 +401,9 @@ class PyAlignedBuffer {
 
   std::size_t size() const { return buffer_.size(); }
 
-  // 地址用整数返回：Python 侧据此构造零拷贝的 memoryview（见 native/__init__.py）
+  void* data() { return buffer_.data(); }
+
+  // 地址用整数返回：供对齐检查与诊断使用；Python 视图通过 buffer protocol 零拷贝持有所有权
   std::uintptr_t address() const { return reinterpret_cast<std::uintptr_t>(buffer_.data()); }
 
  private:
@@ -446,10 +468,20 @@ PYBIND11_MODULE(ckpt_native, m) {
       .def("fileno", &PyLocalFile::fd)
       .def_property_readonly("path", &PyLocalFile::path);
 
-  py::class_<PyAlignedBuffer>(m, "AlignedBuffer")
+  py::class_<PyAlignedBuffer>(m, "AlignedBuffer", py::buffer_protocol())
       .def_static("allocate", &PyAlignedBuffer::Allocate, py::arg("bytes"),
                   py::arg("alignment") = ckpt::storage::kDefaultAlignment,
                   "按 alignment 对齐分配；O_DIRECT 写需要对齐的 buffer。")
+      .def_buffer([](PyAlignedBuffer& self) -> py::buffer_info {
+        return py::buffer_info(
+            self.data(),
+            sizeof(unsigned char),
+            py::format_descriptor<unsigned char>::format(),
+            1,
+            {self.size()},
+            {sizeof(unsigned char)},
+            /*readonly=*/false);
+      })
       .def_property_readonly("size", &PyAlignedBuffer::size)
       .def_property_readonly("address", &PyAlignedBuffer::address);
 }

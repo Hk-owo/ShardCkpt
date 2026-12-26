@@ -61,7 +61,7 @@ def test_per_rank_plans_match_build_save_plan() -> None:
 def test_per_rank_plans_match_with_blobs_and_align() -> None:
     """小状态与对齐参数也要一起对拍：偏移随 blobs 变化，容易只在一边算对。"""
     per_rank = {r: [S("w", 0, 8, ri=r, nr=2)] for r in (0, 1)}
-    blobs = {r: {"step": 8, f"rng/rank_{r}": 16} for r in (0, 1)}
+    blobs = {0: {"step": 8, "rng/rank_0": 16}, 1: {"rng/rank_1": 16}}
     global_plan = plan_ranks(per_rank, blobs=blobs, align=64)
 
     for rank in (0, 1):
@@ -96,11 +96,11 @@ def test_skeleton_covers_everything_and_has_no_crc() -> None:
 
 
 def test_skeleton_merges_blobs_once() -> None:
-    """同名小状态每个 rank 都写一份（内容相同），骨架里只留第一份。"""
+    """P2-06：跨 rank 声明同名小状态会导致恢复端冲突，规划阶段必须直接拒绝。"""
     per_rank = {r: [S("w", r * 4, 4)] for r in (0, 1)}
     blobs = {r: {"step": 8} for r in (0, 1)}
-    skeleton = plan_ranks(per_rank, blobs=blobs).skeleton
-    assert set(skeleton.blobs) == {"step"}
+    with pytest.raises(PlanError, match="同名小状态"):
+        plan_ranks(per_rank, blobs=blobs)
 
 
 # --- 跨 rank 标注校验 ------------------------------------------------------

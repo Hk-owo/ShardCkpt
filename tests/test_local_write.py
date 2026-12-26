@@ -291,7 +291,7 @@ def test_temp_path_matches_native_layout(tmp_path: Path) -> None:
     assert first != second, "同一进程内两次写入不能共用同一个临时文件"
     assert first.parent == target.parent, "临时文件必须与目标文件同目录"
     stem, pid, counter = first.name.rsplit(".", 2)
-    assert stem == "__0_0.distcp.tmp"
+    assert stem == "__0_0.distcp.tmp.py"
     assert pid == str(os.getpid())
     assert counter.isdigit()
 

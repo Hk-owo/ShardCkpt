@@ -429,7 +429,24 @@ def persist_snapshot(
 
     scoped_root = local_run_root(root, run_id)
 
+    # P0-14：禁止原地覆盖已提交的本地 step，防止保存失败时连同既有有效版本一起销毁
+    if (scoped_root / f"step_{step}" / "COMMIT").is_file():
+        snapshot.fail(f"step_{step}: local version already committed")
+        raise FormatError(
+            f"step_{step}: 本地版本已提交，拒绝原地覆盖（请使用新的 step 或新的 run_id）"
+        )
+
     try:
+        # P0-09：同一 FQN 在单 rank 计划中若出现多个写项，Mapping[str, Tensor] 无法区分数据源
+        seen_fqns: set[str] = set()
+        for item in plan.items:
+            if item.fqn in seen_fqns:
+                raise PlanError(
+                    f"{item.fqn}: 单 rank 计划包含重复 FQN 的多个分片，"
+                    "tensors 映射无法区分源数据，拒绝重复拷贝"
+                )
+            seen_fqns.add(item.fqn)
+
         tensor_bytes = 0
         for item in plan.items:
             tensor = tensors.get(item.fqn)

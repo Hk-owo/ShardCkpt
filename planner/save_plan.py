@@ -543,6 +543,17 @@ def plan_ranks(
 
     _check_replica_labels(materialized)
 
+    # P0-08：在副本去重之前校验所有 rank 对同一 FQN 声明的 (global_shape, dtype) 一致
+    declared_meta: dict[str, tuple[Shape, str]] = {}
+    for rank in ranks:
+        for source in materialized[rank]:
+            known = declared_meta.setdefault(source.fqn, (source.global_shape, source.dtype))
+            if known != (source.global_shape, source.dtype):
+                raise PlanError(
+                    f"{source.fqn}: 跨 rank 元数据冲突（rank {rank} 声明 "
+                    f"{(source.global_shape, source.dtype)}，先前声明 {known}）"
+                )
+
     blob_sizes = blobs or {}
     plans: dict[int, SavePlan] = {}
     for rank in ranks:
@@ -559,12 +570,20 @@ def plan_ranks(
     merged_blobs: dict[str, BlobMeta] = {}
     for rank in ranks:
         for fqn, meta in plans[rank].partial_index().items():
+            known = metas.setdefault(fqn, (meta.global_shape, meta.dtype))
+            if known != (meta.global_shape, meta.dtype):
+                raise PlanError(
+                    f"{fqn}: 跨 rank 元数据冲突（rank {rank} 为 "
+                    f"{(meta.global_shape, meta.dtype)}，先前为 {known}）"
+                )
             shards.setdefault(fqn, []).extend(meta.shards)
-            metas.setdefault(fqn, (meta.global_shape, meta.dtype))
         for name, blob in plans[rank].partial_blobs().items():
-            # 同名小状态每个 rank 都写一份（内容相同），只留第一份 —— 与
-            # storage/upload.py 读侧合并的约定一致。
-            merged_blobs.setdefault(name, blob)
+            # P2-06：恢复合并拒绝同名小状态，规划阶段必须同步拒绝
+            if name in merged_blobs:
+                raise PlanError(
+                    f"blob {name!r}: 多个 rank 声明了同名小状态（rank {rank} 冲突）"
+                )
+            merged_blobs[name] = blob
 
     skeleton = CheckpointIndex(
         tensors={

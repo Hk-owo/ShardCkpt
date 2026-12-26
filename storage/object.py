@@ -490,9 +490,11 @@ class S3Storage(StorageBackend):
         size = target.stat().st_size
         try:
             if size > self._config.multipart_threshold:
+                # P2-03：按对象大小放大分片，避免超过 S3 10,000 片上限
+                part_size = self._copy_part_size(size)
                 self._write_multipart(
                     object_key,
-                    lambda: _file_chunks(target, self._config.part_size),
+                    lambda: _file_chunks(target, part_size),
                     condition=condition,
                 )
             else:
@@ -933,20 +935,32 @@ class S3Storage(StorageBackend):
         if length <= 0:
             raise ValueError(f"length must be > 0, got {length}")
         object_key = self.object_key(key)
+        expected_range = f"bytes={offset}-{offset + length - 1}"
+        expected_prefix = f"bytes {offset}-{offset + length - 1}/"
+        body = None
         try:
-            # 不带 ChecksumMode：Range GET 只拿到对象的一部分，整对象校验和对局部
-            # 内容无从验证；字节级的把关交给调用方（见 module docstring）。
+            # P2-05：GET 与 Body.read() 统一受异常封装与关闭保护，并核验 ContentRange
             response = self._client.get_object(
                 Bucket=self._config.bucket,
                 Key=object_key,
-                Range=f"bytes={offset}-{offset + length - 1}",
+                Range=expected_range,
             )
+            content_range = response.get("ContentRange")
+            if isinstance(content_range, str) and not content_range.startswith(expected_prefix):
+                raise StorageError(
+                    f"{object_key}: unexpected ContentRange {content_range!r}, "
+                    f"expected prefix {expected_prefix!r}"
+                )
+            body = response["Body"]
+            payload = body.read()
         except ClientError as exc:
             raise _translate(exc, object_key) from exc
-        except BotoCoreError as exc:
+        except (BotoCoreError, OSError) as exc:
             raise StorageError(f"{object_key}: {exc}") from exc
+        finally:
+            if body is not None:
+                body.close()
 
-        payload = response["Body"].read()
         if len(payload) != length:
             raise StorageError(
                 f"{object_key}: short range read at offset {offset}, "

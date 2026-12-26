@@ -712,11 +712,20 @@ class AsyncSaver:
             "generation": generation,
         }
 
-        # 校验张量并提交 D2H 拷贝（不碰 blobs、不清零空隙）
+        # P0-09 + P1-09：在提交第一项 D2H 之前一次性完成全部张量存在性、长度与重复 FQN 校验；
+        # 若中途提交失败，必须等待已提交的 D2H 完成后再归还共享块，杜绝 use-after-return。
         copy_handles: list[CopyHandle[int]] = []
         total_tensor_bytes = 0
         try:
+            seen_fqns: set[str] = set()
+            validated_pairs: list[tuple[Any, Any]] = []
             for item in plan.items:
+                if item.fqn in seen_fqns:
+                    raise PlanError(
+                        f"{item.fqn}: 单 rank 计划包含重复 FQN 的多个分片，"
+                        "tensors 映射无法区分源数据"
+                    )
+                seen_fqns.add(item.fqn)
                 tensor = tensors.get(item.fqn)
                 if tensor is None:
                     raise PlanError(f"{item.fqn}: 计划里有，但没有对应的张量")
@@ -725,11 +734,19 @@ class AsyncSaver:
                         f"{item.fqn}: 本地张量 {tensor.nbytes} 字节与计划里的 "
                         f"{item.length} 不一致"
                     )
+                validated_pairs.append((item, tensor))
+
+            for item, tensor in validated_pairs:
                 total_tensor_bytes += item.length
                 copy_handles.append(
                     self._d2h.submit_copy(tensor, buf, offset=item.byte_offset)
                 )
         except BaseException as exc:
+            for ch in copy_handles:
+                try:
+                    ch.wait()
+                except BaseException:
+                    pass
             self._pending.pop(gen, None)
             snapshot.fail(f"{type(exc).__name__}: {exc}")
             handle._tensors_ref = None
@@ -1059,9 +1076,8 @@ class AsyncSaver:
                         send_msg(sock, payload)
                     elif op == OP_SNAP:
                         _op, gen, plan_id, snap_payload, handle, want_upload, explicit_gen = item
-                        if plan_id not in self._plan_sent:
-                            send_msg(sock, self._known_plans[plan_id])
-                            self._plan_sent.add(plan_id)
+                        # P1-10：在发送任何依赖消息（PLAN / SNAP）之前先登记 io_inflight，
+                        # 确保 PLAN 发送失败或 worker 死亡时 handle 必有终态、buffer 必归还。
                         now = time.monotonic()
                         io_inflight[gen] = {
                             "step": snap_payload["step"],
@@ -1072,6 +1088,9 @@ class AsyncSaver:
                             "started_at": now,
                             "handle": handle,
                         }
+                        if plan_id not in self._plan_sent:
+                            send_msg(sock, self._known_plans[plan_id])
+                            self._plan_sent.add(plan_id)
                         send_msg(sock, snap_payload)
                     elif op == OP_CLOSE:
                         _op, drain_uploads, close_timeout = item

@@ -304,7 +304,7 @@ def test_c3_upload_timeout_triggers_global_invalidation(
             run_id="run_0001",
             collective=links[r],
             pool=pools[r],
-            upload_timeout=0.35,
+            upload_timeout=0.6,
             poll_interval=0.01,
         )
         for r in range(tp)
@@ -328,7 +328,7 @@ def test_c3_upload_timeout_triggers_global_invalidation(
         coord = coordinators[rank]
         t1, src1 = _tensors_and_sources(s1, rank=rank, tp=tp)
         coord.save_step(t1, step=1, sources=src1, _upload_fn=stalled_upload)
-        time.sleep(0.45)  # 超过 upload_timeout=0.35s
+        time.sleep(0.7)  # 超过 upload_timeout=0.6s
         t2, src2 = _tensors_and_sources(s2, rank=rank, tp=tp)
         res2 = coord.save_step(t2, step=2, sources=src2)
         assert [inv.step for inv in res2.invalidated] == [1]

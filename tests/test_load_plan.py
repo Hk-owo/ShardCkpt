@@ -219,7 +219,7 @@ def test_flattened_index_of_odd_shape_reads_offset_range() -> None:
 
 
 def test_adjacent_requests_in_one_file_are_merged() -> None:
-    """同一文件里字节相邻的两个分片，目标整读时合成一次 read_range。"""
+    """P0-03：同一文件里属于不同分片（独立 CRC 域）的相邻读块禁止跨分片合并。"""
     shape = (8, 4)
     shards = tuple(
         ShardMeta.rectangular(
@@ -235,14 +235,9 @@ def test_adjacent_requests_in_one_file_are_merged() -> None:
         tensors={"w": TensorMeta(global_shape=shape, dtype="f32", shards=shards)}
     )
     plan = build_load_plan(index, [TargetTensor.whole("w", shape, "f32")])
-    assert len(plan.items) == 1
-    item = plan.items[0]
-    assert item.length == 8 * 4 * F32
-    assert item.read_region() == Region((0, 0), (8, 4))
-    assert item.spans == (
-        CopySpan((0, 0), (0, 0), (4, 4)),
-        CopySpan((4, 0), (4, 0), (4, 4)),
-    )
+    assert len(plan.items) == 2
+    assert plan.items[0].byte_offset == 0 and plan.items[0].length == 4 * 4 * F32
+    assert plan.items[1].byte_offset == 4 * 4 * F32 and plan.items[1].length == 4 * 4 * F32
     assert plan.amplification == 1.0
 
 

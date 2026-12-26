@@ -132,91 +132,49 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize(
-    ("before", "message"),
-    [
-        # 崩在写 COMMIT 之前：索引已换成新的，COMMIT 记的还是上一份索引的摘要
-        ("commit", "索引内容与提交点不符"),
-        # 崩在写 .metadata 之前：索引与 COMMIT 都是旧的，数据已被新内容覆盖
-        ("metadata", "!= index"),
-    ],
-)
-def test_resaving_a_committed_step_crashes_fail_closed(
-    saved: tuple[Path, sim.TrainingState], before: str, message: str
+def test_resaving_a_committed_step_is_rejected_and_preserves_old_version(
+    saved: tuple[Path, sim.TrainingState],
 ) -> None:
-    """重存同一个 step 崩在两步之间：这一版报废，但恢复端报错而不是读半份数据。
-
-    本地层 ``step_N/`` 是「单写者 + 原子 rename」，**没有代际隔离**，所以重存会把
-    上一次已提交的版本就地覆盖。重存总是先写数据文件，所以两种死法下数据都已经是
-    新的；差别在索引写了没有，两道门分别兜住这两个窗口：
-
-    - 崩在 ``write_commit`` 之前 ⇒ 盘上是「新数据 + 新 ``.metadata`` + 旧 ``COMMIT``」，
-      ``COMMIT`` 记的索引 CRC-32C 对不上：在读第一个字节之前失败（元数据门，
-      ``storage/recover.py``）；
-    - 崩在 ``write_metadata`` 之前 ⇒ 盘上是「新数据 + 旧 ``.metadata`` + 旧
-      ``COMMIT``」，索引摘要对得上，但块级 CRC-32C 对不上：在读第一块数据时失败
-      （数据门，``storage/local_load.py``）。
-
-    两种情况下 ``COMMIT`` 都还在，所以 ``latest_step()`` 仍指向 1 —— 「选版本」这一层
-    看不出异常，是校验把它挡下的。远端不受这一条影响：``gen_*`` 前缀隔离，重存永远
-    落在新代下（``docs/design/generation-and-fence.md`` §8）。
-    """
+    """P0-14：重存已提交的本地 step 必须直接拒绝，既有的有效版本原样保留可读。"""
     root, committed = saved
     version = version_dir(root, 1)
     before_digests = {
-        name: digest(version / name) for name in (META_FILE, "__0_0.distcp")
+        name: digest(version / name) for name in (META_FILE, "__0_0.distcp", COMMIT_FILE)
     }
-    commit_before = digest(version / COMMIT_FILE)
 
-    process = spawn_dying_save(root, committed.step_once(), 1, before)
-    process.join(timeout=120)
-    assert process.exitcode == -signal.SIGKILL, f"子进程必须死在写 {before} 之前"
+    with pytest.raises(FormatError, match="本地版本已提交"):
+        save_step(committed.step_once(), root, 1)
 
-    # 重存总是先写数据文件：两种死法下数据都已经是新的
-    assert digest(version / "__0_0.distcp") != before_digests["__0_0.distcp"]
-    # COMMIT 始终没被改写；.metadata 只在崩得更晚（写 COMMIT 之前）时才换成新的
-    assert digest(version / COMMIT_FILE) == commit_before
-    metadata_replaced = digest(version / META_FILE) != before_digests[META_FILE]
-    assert metadata_replaced is (before == "commit"), (
-        f"before={before}: .metadata 期望{'已' if before == 'commit' else '未'}被覆盖"
+    for name, expected in before_digests.items():
+        assert digest(version / name) == expected
+
+    report = load_local(root, step=1, device=DEVICE)
+    assert report.step == 1
+    sim.assert_state_matches(
+        {name: tensor.numpy() for name, tensor in report.tensors.items()}, committed
     )
 
-    # COMMIT 还在 ⇒ 选版本仍指向 1，但读它就失败：这一版不可恢复
-    assert latest_step(LocalStorage(root)) == 1
-    with pytest.raises(ChecksumError, match=message):
-        load_local(root, step=1, device=DEVICE)
-    with pytest.raises(CheckpointError):
-        load_local(root, device=DEVICE)  # 不指定 step 也一样：latest 就是它
 
-
-def test_failed_resave_deletes_the_previously_committed_version(
+def test_failed_resave_never_deletes_the_previously_committed_version(
     saved: tuple[Path, sim.TrainingState], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重存同一个 step 在 PERSISTING 阶段失败：整个 ``step_1/`` 被删，旧版本也没了。
-
-    ``save_local`` 的 ``ABORTED`` 清理是 ``delete_local_version(root, step)`` —— 删
-    **整个版本目录**，不是只删本次写了一半的文件。所以非 SIGKILL 的写失败比 SIGKILL
-    更彻底：SIGKILL 让这一版不可恢复但文件原样留着，``ABORTED`` 直接让它消失。
-
-    与 ``DROPPED`` 对照：``SNAPSHOTTING`` 阶段（存储侧一个字节都没写）失败不做任何
-    清理，旧版本原样保留。两个终态的清理语义相反，都是「本地层没有代际」的直接
-    后果；可恢复性由远端保证（``gen_*`` 隔离），本地这份只是中转与热副本。
-    """
+    """P0-14：即使写入路径注入故障，重存已提交 step 也在触盘前被拒绝，旧版本毫发无损。"""
     root, committed = saved
     assert latest_step(LocalStorage(root)) == 1
 
     def out_of_space(*args: object, **kwargs: object) -> None:
         raise OSError(28, "No space left on device (模拟磁盘满)")
 
-    # 数据文件已经写完，状态机在 PERSISTING：失败 ⇒ ABORTED ⇒ 就地清理整个目录
     monkeypatch.setattr(ckpt, "write_metadata", out_of_space)
-    with pytest.raises(OSError, match="No space left"):
+    with pytest.raises(FormatError, match="本地版本已提交"):
         save_step(committed.step_once(), root, 1)
 
-    assert not version_dir(root, 1).exists()
-    assert latest_step(LocalStorage(root)) is None
-    with pytest.raises(FormatError, match="no committed checkpoint"):
-        load_local(root, device=DEVICE)
+    assert version_dir(root, 1).exists()
+    assert latest_step(LocalStorage(root)) == 1
+    report = load_local(root, device=DEVICE)
+    sim.assert_state_matches(
+        {name: tensor.numpy() for name, tensor in report.tensors.items()}, committed
+    )
 
 
 # --- 提交点 / 索引 / 数据文件的破坏矩阵 ------------------------------------

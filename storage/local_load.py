@@ -202,6 +202,19 @@ def load_local(
                             unverified_bytes += missing
                             for consumer in unit.consumers:
                                 unverified.add(item_label(consumer.item))
+                            # 当索引中该分片声明了 CRC 或处于 block 全校验模式且跨分片丢失了覆盖分片时，
+                            # 严禁静默放行未校验字节（P0-03）。
+                            if crc_padding == "block":
+                                for consumer in unit.consumers:
+                                    meta = version.index.tensors.get(consumer.item.fqn)
+                                    has_any_crc = meta is not None and any(
+                                        s.crc32c_chunks for s in meta.shards
+                                    )
+                                    if has_any_crc:
+                                        raise FormatError(
+                                            f"{unit.label}: incomplete CRC coverage "
+                                            f"({missing} unverified bytes under verify_crc=True)"
+                                        )
                 for unit in units:
                     for consumer in unit.consumers:
                         start = unit.staging_offset + consumer.offset_in_unit

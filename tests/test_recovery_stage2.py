@@ -115,7 +115,8 @@ def test_r6_generation_marker_mismatch_forces_remote_download(
     marker = read_local_generation(LocalStorage(local), 1)
     assert marker is not None and marker.generation == gen1
 
-    # 本地重新写了同 step（例如新尝试覆盖了本地目录），标记变成另一代但远端仍提交 gen1
+    # 本地清旧目录后重写同 step，标记变成另一代但远端仍提交 gen1
+    ckpt.delete_local_version(local, 1)
     ckpt.save_local(sim.to_device(s2, device=DEVICE), local, step=1)
     write_local_generation(LocalStorage(local), 1, "gen_0099-deadbeef")
 
@@ -228,7 +229,8 @@ def test_r7_r13_cluster_recovery_only_rank0_probes_and_consensus_passes(
         for c in clients:
             c._inner.close()
 
-    assert reports[0].source == SOURCE_LOCAL
+    # P0-01：多 rank 版本缺乏全局 FQN 完整清单，不能仅凭单机热副本放行，应安全回落远端
+    assert reports[0].source == SOURCE_OBJECT
     assert reports[1].source == SOURCE_OBJECT
     assert reports[0].step == reports[1].step == 1
     assert reports[0].generation == reports[1].generation == gen_id
