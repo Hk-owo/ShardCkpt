@@ -38,7 +38,7 @@ from typing import Any
 
 from core import CheckpointError
 from core.metadata import DTYPE_TO_NUMPY
-from core.region import Region, Shape, split
+from core.region import Region, Shape
 from planner.save_plan import ShardSource
 
 

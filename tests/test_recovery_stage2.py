@@ -19,7 +19,6 @@ from storage.local import LocalStorage
 from storage.object import S3Config, S3Storage
 from storage.upload import (
     GENERATION_MISMATCH,
-    SOURCE_LOCAL,
     SOURCE_OBJECT,
     data_key,
 )

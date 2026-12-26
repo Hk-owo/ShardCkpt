@@ -151,7 +151,7 @@ class FaultProxyServer:
             body = (
                 f'<?xml version="1.0" encoding="UTF-8"?>'
                 f"<Error><Code>{xml_code}</Code><Message>Injected {code}</Message></Error>"
-            ).encode("utf-8")
+            ).encode()
             with self._lock:
                 self.logs.append(
                     RequestLog(

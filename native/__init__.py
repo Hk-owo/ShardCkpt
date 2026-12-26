@@ -17,7 +17,6 @@ Python 侧只从这里拿 C++ 能力，不要直接 ``import ckpt_native``。
 
 from __future__ import annotations
 
-import ctypes
 import importlib
 import sys
 from pathlib import Path

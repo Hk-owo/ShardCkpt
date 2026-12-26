@@ -118,6 +118,9 @@ def test_async_multirank_train_loop_with_s3_and_node_comm(state, tmp_path: Path)
                 dims = sim.column_dims(state)
                 handles = []
                 for snap in states:
+                    # 双缓冲满时先等最早的一次落盘，避免触发全局 SKIP。
+                    if len(handles) == saver.config.max_inflight:
+                        assert handles.pop(0).wait(timeout=15.0) is not None
                     t = sim.tensors_for_rank(snap, rank=r, tp=tp, dims=dims, device="cpu")
                     srcs = sim.sources_for_rank(snap, rank=r, tp=tp, dims=dims)
                     h = saver.save(
@@ -128,12 +131,9 @@ def test_async_multirank_train_loop_with_s3_and_node_comm(state, tmp_path: Path)
                         layout={"tp": tp},
                         planner="gathered",
                     )
-                    # P3-04：双缓冲下前几步允许反压等待，最后一步确保已入队完成
-                    if snap.step == states[-1].step:
-                        assert h.wait(timeout=15.0) is not None
-                    else:
-                        h.wait(timeout=15.0)
                     handles.append(h)
+                for h in handles:
+                    assert h.wait(timeout=15.0) is not None
             finally:
                 saver.close(timeout=20.0)
 

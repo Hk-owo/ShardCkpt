@@ -28,9 +28,9 @@ import os
 import shutil
 import socket
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -49,15 +49,14 @@ from async_ import (
     get_backend,
 )
 from commit.gc import collect
-from commit.generation import FencedError, next_seq, read_status
+from commit.generation import next_seq
 from commit.local import read_commit
 from core import ChecksumError, FormatError, PlanError
 from core.index import CheckpointIndex, ShardMeta, TensorMeta
 from core.metadata import Device
-from core.region import Region, split
+from core.region import Region
 from planner.save_plan import ShardSource, plan_ranks
 from saver.protocol import recv_msg
-from types import SimpleNamespace
 from storage.checksum import crc32c_chunks
 from storage.local import LocalStorage
 from storage.local_load import load_local

@@ -10,7 +10,7 @@ import time
 import traceback
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -181,7 +181,7 @@ class AuditContext:
         exc: BaseException,
         tb: str,
     ) -> Path:
-        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         dest = FAILURES_DIR / f"{ts}_{stage}_{safe_name}"
         dest.mkdir(parents=True, exist_ok=True)
         (dest / "failure.json").write_text(
@@ -263,7 +263,7 @@ def render_summary(ctx: AuditContext, total_seconds: float, json_out: Path | Non
     if json_out is not None:
         json_out.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "seed": ctx.seed,
             "profile": ctx.profile,
             "total_seconds": round(total_seconds, 3),

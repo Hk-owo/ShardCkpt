@@ -6,17 +6,16 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import s3_stub
 
 import api as ckpt
-import s3_stub
 from async_ import Tensor, get_backend
+from audit.framework import AuditContext
+from audit.proxy import FaultProxyServer, FaultRule, start_moto_s3
 from commit.generation import FencedError
 from core import ChecksumError
 from core.metadata import Device
 from storage.object import S3Config, S3Storage
-
-from audit.framework import AuditContext
-from audit.proxy import FaultProxyServer, FaultRule, start_moto_s3
 
 
 def _make_tensor(name: str, arr: np.ndarray, dtype_str: str = "f32") -> Tensor:

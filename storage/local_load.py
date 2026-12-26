@@ -43,7 +43,7 @@ from async_ import (
     aligned_allocator,
     get_backend,
 )
-from core import ChecksumError, PlanError
+from core import ChecksumError, FormatError, PlanError
 from core.index import CheckpointIndex
 from core.metadata import Device, numpy_dtype
 from planner.load_plan import ReadItem, TargetTensor, build_load_plan

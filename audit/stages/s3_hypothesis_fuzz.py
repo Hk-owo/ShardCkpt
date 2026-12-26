@@ -8,21 +8,19 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import s3_stub
 from hypothesis import HealthCheck, Phase, given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
 
 import api as ckpt
-import s3_stub
 from async_ import Tensor, get_backend
+from audit.framework import AuditContext
 from commit.generation import FencedError, Generation, next_run_id
 from core.metadata import Device, numpy_dtype
 from core.region import split
 from planner.save_plan import ShardSource
-from storage.local_load import load_local
 from storage.object import S3Config, S3Storage
-
-from audit.framework import AuditContext
 
 
 def _to_cpu_tensor(name: str, arr: np.ndarray, dtype_str: str) -> Tensor:

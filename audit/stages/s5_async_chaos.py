@@ -11,18 +11,17 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import s3_stub
 
 import api as ckpt
-import s3_stub
 from async_ import Tensor, default_pool, get_backend
+from audit.framework import AuditContext, ResourceSnapshot
 from core.metadata import Device
 from core.region import split
 from planner.save_plan import ShardSource
 from saver.comm import ROLE_TRAINER, NodeComm
 from saver.config import SaverConfig
 from storage.object import S3Config, S3Storage
-
-from audit.framework import AuditContext, ResourceSnapshot
 
 
 def _to_cpu_tensor(name: str, arr: np.ndarray, dtype_str: str = "f32") -> Tensor:

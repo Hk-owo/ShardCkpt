@@ -8,19 +8,17 @@ import socket
 from pathlib import Path
 from typing import Any
 
-import numpy as np
+import s3_stub
 import torch
 import torch.distributed as dist
 import torch.nn as nn
 
 import api as ckpt
-import s3_stub
 from adapters.dtensor import describe_state
 from async_ import Tensor, get_backend
+from audit.framework import AuditContext
 from core.metadata import Device
 from storage.object import S3Config, S3Storage
-
-from audit.framework import AuditContext
 
 
 def _free_port() -> int:

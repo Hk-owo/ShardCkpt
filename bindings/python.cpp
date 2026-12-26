@@ -473,14 +473,10 @@ PYBIND11_MODULE(ckpt_native, m) {
                   py::arg("alignment") = ckpt::storage::kDefaultAlignment,
                   "按 alignment 对齐分配；O_DIRECT 写需要对齐的 buffer。")
       .def_buffer([](PyAlignedBuffer& self) -> py::buffer_info {
-        return py::buffer_info(
-            self.data(),
-            sizeof(unsigned char),
-            py::format_descriptor<unsigned char>::format(),
-            1,
-            {self.size()},
-            {sizeof(unsigned char)},
-            /*readonly=*/false);
+        return py::buffer_info(self.data(), sizeof(unsigned char),
+                               py::format_descriptor<unsigned char>::format(), 1, {self.size()},
+                               {sizeof(unsigned char)},
+                               /*readonly=*/false);
       })
       .def_property_readonly("size", &PyAlignedBuffer::size)
       .def_property_readonly("address", &PyAlignedBuffer::address);
