@@ -449,10 +449,8 @@ def save_rank_then_die(
     进程，所以结果是确定的半成品目录，不会 flaky。
 
     ``before="commit"``（默认）：数据文件与 ``.metadata`` 都已落盘，提交点缺失。
-    首次保存和重存同一个 step 都会出现这种半成品。
-    ``before="metadata"``：数据文件已 rename 覆盖，索引与提交点还是上一次的。只有
-    **重存同一个 step** 才可能落在这一步 —— 它暴露的是本地层没有代际隔离那一面，
-    见 ``tests/sim/test_fault.py`` 的重存用例。
+    ``before="metadata"``：只有数据文件落盘，索引和提交点均缺失。
+    两种情况均针对新 step，重存已提交的 step 会在进入写入流程前被拒绝。
     """
     import os
     import signal

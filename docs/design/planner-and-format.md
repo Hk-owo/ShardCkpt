@@ -165,8 +165,8 @@ writer_replica = zlib.crc32(fqn.encode("utf-8")) % n_replicas
 
 | 覆盖内容 | 测试文件 |
 |---|---|
-| `Region` / `Interval` / `flatten_slice` / `split` | `tests/test_region.py` |
-| `CheckpointIndex` 序列化、安全 key、两层覆盖校验 | `tests/test_index.py` |
-| `SavePlan` 去重、对齐、`local` 与 `gathered` 布局等价性 | `tests/test_save_plan.py`、`tests/test_plan_ranks.py`、`tests/test_save_gathered.py` |
-| `LoadPlan` 求交、合并、`whole`/`strided`、窗口化、端到端 Resharding | `tests/test_load_plan.py`、`tests/test_plan_roundtrip.py` |
-| `DTensor` 鸭子类型多维 Mesh 翻译与错误边界 | `tests/test_dtensor_adapter.py` |
+| `Region` / `Interval` / `flatten_slice` / `split` | `tests/planning/test_region.py` |
+| `CheckpointIndex` 序列化、安全 key、两层覆盖校验 | `tests/planning/test_index.py` |
+| `SavePlan` 去重、对齐、`local` 与 `gathered` 布局等价性 | `tests/planning/test_save_plan.py`、`tests/planning/test_plan_ranks.py`、`tests/planning/test_save_gathered.py` |
+| `LoadPlan` 求交、合并、`whole`/`strided`、窗口化、端到端 Resharding | `tests/planning/test_load_plan.py`、`tests/planning/test_plan_roundtrip.py` |
+| `DTensor` 鸭子类型多维 Mesh 翻译与错误边界 | `tests/planning/test_dtensor_adapter.py` |

@@ -440,6 +440,8 @@ native.read_file_ranges("step_12000/__3_0.distcp", [(0, 4096, 0), (16384, 4096, 
 
 ### 运行测试
 
+按模块选跑、共享夹具和上游用例来源见[测试指南](tests/README.md)。
+
 ```bash
 # 1. Python 全套单元测试 + 仿真 + e2e 剧本（未构建 ckpt_native 时 C++ 绑定用例自动 skip）
 .venv/bin/python -m pytest
@@ -455,6 +457,9 @@ ruff check .
 clang-format --dry-run --Werror include/ckpt/*.hpp include/ckpt/*/*.hpp src/*/*.cpp src/*/*/*.cpp bindings/*.cpp tests/cpp/*.cpp
 .venv/bin/python -m pytest -m arch -v
 .venv/bin/python scripts/check_docs.py
+
+# 5. 本地全链路正确性审查套件（独立 .venv-audit，含 ASan/PyTorch DTensor/Hypothesis/moto 故障代理）
+.venv-audit/bin/python audit/verify_e2e.py --profile fast --json-report audit/report.json
 ```
 
 ### 相关文档
@@ -474,3 +479,4 @@ clang-format --dry-run --Werror include/ckpt/*.hpp include/ckpt/*/*.hpp src/*/*.
 | [`docs/design/recovery-and-coordination.md`](docs/design/recovery-and-coordination.md) | 崩溃恢复闭环（R1–R16b）、轮次隔离与提交协调监控（C1–C4） |
 | [`tests/sim/README.md`](tests/sim/README.md) | 仿真测试方案、覆盖矩阵与待补全清单 |
 | [`tests/fixtures/README.md`](tests/fixtures/README.md) | 确定性测试数据集生成器用法（`make_data.py`） |
+| [`audit/README.md`](audit/README.md) | 本地全链路正确性审查验证套件（S0–S5：ASan、差分、PyTorch DTensor、Hypothesis 状态机、S3 故障代理、异步混沌） |

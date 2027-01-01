@@ -44,4 +44,4 @@
 - `local` 规划模式下若调用方传错跨 rank 的 `n_replicas`，要到恢复端合并索引或改用 `gathered` 规划时才能发现。
 
 ### 缓解措施 / 验证方式
-- `tests/test_region.py`、`tests/test_index.py`、`tests/test_save_plan.py`、`tests/test_save_gathered.py`、`tests/test_load_plan.py`、`tests/test_plan_roundtrip.py`、`tests/test_dtensor_adapter.py` 与 `tests/sim/test_scale.py` 锁定所有几何与读放大不变量。
+- `tests/planning/test_region.py`、`tests/planning/test_index.py`、`tests/planning/test_save_plan.py`、`tests/planning/test_save_gathered.py`、`tests/planning/test_load_plan.py`、`tests/planning/test_plan_roundtrip.py`、`tests/planning/test_dtensor_adapter.py` 与 `tests/sim/test_scale.py` 锁定所有几何与读放大不变量。

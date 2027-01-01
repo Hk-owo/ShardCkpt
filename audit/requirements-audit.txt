@@ -1,0 +1,11 @@
+# 本地全链路正确性审查验证专用依赖（仅用于 .venv-audit，不污染主仓 requirements.txt）
+-r ../requirements.txt
+pytest>=9.0
+hypothesis>=6.100
+moto[s3,server]>=5.0
+aiohttp>=3.10
+rich>=13.7
+psutil>=6.0
+xxhash>=3.4
+# torch CPU wheel:
+# uv pip install --python .venv-audit/bin/python --index-url https://download.pytorch.org/whl/cpu torch

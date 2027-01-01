@@ -48,10 +48,10 @@
 |---|---|---|---|
 | 前置底座（STATUS v3 / C1–C4 / R1–R16b / `promote_remote_tails` / GC `superseded`） | ✅ | `commit/`、`storage/upload.py`、`api.py` | 已合入 `main`（`5716583`） |
 | 方案对齐拍板（Q1–Q5 + 三层架构 + 通信分化 + 恢复保护） | ✅ | 本文 §1 | 已讨论冻结，进入施工准备 |
-| M0：`memfd` / 跨进程可见 / `O_DIRECT` 探针 | ✅ | `tests/test_shm_probe.py` | 验证零拷贝写盘链路成立 |
-| M1：最小跨进程（本地层，单/双缓冲，存储侧负责清零与 `blobs`） | ✅ | `saver/`（`shm` / `protocol` / `persist` / `worker` / `client`）、`api.py`、`tests/test_save_async_local.py` | 含增量化 `PLAN`、I6 逐字节一致、单/双缓冲、`run_id` |
-| M2：可靠性（心跳 / 看门狗 / 重启 / 熔断 / 启动清理） | ✅ | `saver/client.py`、`saver/worker.py`、`tests/test_save_async_faults.py` | 含 `PR_SET_PDEATHSIG`、心跳、`SIGSTOP`、熔断与 `fallback_sync` |
-| M3：节点独立通信转发层 + 存储侧上传协调迁移 + GC 三类保护集 | ✅ | `saver/comm.py`、`saver/worker.py`、`commit/gc.py`、`commit/coordinator.py`、`storage/upload.py`、`tests/test_save_async_comm_m3.py` | 树形聚合/审计/广播 + 实时作废止损 + 落盘/上传/恢复保护 |
+| M0：`memfd` / 跨进程可见 / `O_DIRECT` 探针 | ✅ | `tests/async_save/test_shm_probe.py` | 验证零拷贝写盘链路成立 |
+| M1：最小跨进程（本地层，单/双缓冲，存储侧负责清零与 `blobs`） | ✅ | `saver/`（`shm` / `protocol` / `persist` / `worker` / `client`）、`api.py`、`tests/async_save/test_save_async_local.py` | 含增量化 `PLAN`、I6 逐字节一致、单/双缓冲、`run_id` |
+| M2：可靠性（心跳 / 看门狗 / 重启 / 熔断 / 启动清理） | ✅ | `saver/client.py`、`saver/worker.py`、`tests/async_save/test_save_async_faults.py` | 含 `PR_SET_PDEATHSIG`、心跳、`SIGSTOP`、熔断与 `fallback_sync` |
+| M3：节点独立通信转发层 + 存储侧上传协调迁移 + GC 三类保护集 | ✅ | `saver/comm.py`、`saver/worker.py`、`commit/gc.py`、`commit/coordinator.py`、`storage/upload.py`、`tests/async_save/test_communication.py` | 树形聚合/审计/广播 + 实时作废止损 + 落盘/上传/恢复保护 |
 | M4：可选优化（drain / 状态字 / 限速 / 真机 pinned / 索引紧凑化 / `validate` O(n)） | ⏳ | — | 保留为可选后续优化（`cudaHostRegister` 钩子与 `drain_on_parent_death` 开关已预留） |
 | 文档同步（`README.md`、`tests/sim/README.md`、`examples/e2e_sim.py`、`docs/README.md`） | ✅ | `README.md`、`tests/sim/README.md`、`examples/e2e_sim.py`、`tests/sim/test_async_train_loop.py` | 已同步实现状态并接入异步演示阶段 |
 
@@ -509,9 +509,9 @@ class SaveResult:                           # 不含 index，以盘上 .metadata
 ## 13. 落地清单
 
 ### M0：探针（唯一可能推翻数据面的一步）
-1. ✅ `tests/test_shm_probe.py`：`memfd_create` + `mmap` → `spawn` 子进程 `recv_fds` + `mmap` 读写字节一致。
+1. ✅ `tests/async_save/test_shm_probe.py`：`memfd_create` + `mmap` → `spawn` 子进程 `recv_fds` + `mmap` 读写字节一致。
 2. ✅ 基址与块 offset 满足 `alignment`；`LocalStorage.write_view` 走 `native.write_file` 且 `_is_aligned()` 为真（`O_DIRECT` 路径）。
-3. ✅ 记录真机待验项：`cudaHostRegister` 对 `memfd` 内存的可用性及与 `O_DIRECT` 的兼容性（见 `tests/test_shm_probe.py` 与 `saver/shm.py`）。
+3. ✅ 记录真机待验项：`cudaHostRegister` 对 `memfd` 内存的可用性及与 `O_DIRECT` 的兼容性（见 `tests/async_save/test_shm_probe.py` 与 `saver/shm.py`）。
 
 ### M1：最小跨进程（本地层）
 4. ✅ `async_/d2h.py`：`CopyHandle.add_done_callback()`；`async_/pinned.py`：必要的属性补齐（`offset` / `nbytes`）。
@@ -520,19 +520,19 @@ class SaveResult:                           # 不含 index，以盘上 .metadata
 7. ✅ `saver/persist.py`：抽出 `persist_host_buffer(...)`（承担 `blobs` 与 `_clear_padding`），`api.persist_snapshot` 复用它。
 8. ✅ `saver/config.py` + `saver/worker.py` + `saver/client.py`：`spawn`、`PDEATHSIG`、`ckpt-io`、`SaveHandle`、`_reconcile`、`step` 单调校验、`close`。
 9. ✅ `api.py`：`save_async` / `start_saver` / `close_saver`。
-10. ✅ M1 本地层单元测试（`tests/test_save_async_local.py`：含 `O_DIRECT` 逐字节比对、`blobs`、空隙清零、`run_id`、`GENERATION`）。
+10. ✅ M1 本地层单元测试（`tests/async_save/test_save_async_local.py`：含 `O_DIRECT` 逐字节比对、`blobs`、空隙清零、`run_id`、`GENERATION`）。
 
 ### M2：可靠性
 11. ✅ 心跳（`PROGRESS`）+ 看门狗（`select` 超时检测）。
 12. ✅ 退避重启 + 熔断 + `SaverDeadError` + `on_worker_dead="fallback_sync"`。
 13. ✅ `STARTUP.cleanup` 与 `_discarded` 清单。
-14. ✅ M2 故障注入用例（`tests/test_save_async_faults.py`）。
+14. ✅ M2 故障注入用例（`tests/async_save/test_save_async_faults.py`）。
 
 ### M3：节点独立通信转发层、存储侧上传协调与 GC 三类保护
 15. ✅ `saver/comm.py`：实现节点级独立纯 CPU 通信转发层（树形门闸归约、树形预去重布局覆盖审计 + 指纹广播、代际/提交异步广播、异常作废即时事件广播）。
 16. ✅ 将远端开代、上传、即时取消与全局提交迁入存储进程侧，经 `S3Config` 跨进程重建远端连接；并将现有恢复流程（选版广播 + 全员加载确认 + 恢复期保护）迁至 `saver/comm.py` 统一收口。
 17. ✅ `commit/gc.py`：`collect()` 与 `GcWorker` 支持动态 `protected_steps`（覆盖落盘中 / 上传中 / 恢复读取中），对齐 R4/R16a 参数与 `run_id` 边界。
-18. ✅ M3 联合用例（`tests/test_save_async_comm_m3.py`：即时作废止损、远端断网不阻塞训练、三类保护集与 `promote_remote_tails` 联合回归）。
+18. ✅ M3 联合用例（`tests/async_save/test_communication.py`：即时作废止损、远端断网不阻塞训练、三类保护集与 `promote_remote_tails` 联合回归）。
 
 ### M4：可选优化
 19. ⏳ `drain_on_parent_death`（含占用标记协议）。

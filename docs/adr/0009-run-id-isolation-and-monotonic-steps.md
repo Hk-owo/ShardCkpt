@@ -42,4 +42,4 @@
 - 历史轮次的数据不会被新轮次 GC 自动清理，需由外部生命周期策略按轮次维度归档或清理。
 
 ### 缓解措施 / 验证方式
-- `tests/test_recovery_stage2.py`（R6/R14 跨轮次回滚自动恢复验证）、`tests/test_coordination_stage3.py`（C3 重复/逆序 step 拒绝）、`tests/test_save_async_comm_m3.py`（`run_id` 隔离与 GC 不跨轮次误删）全量覆盖。
+- `tests/recovery/test_cluster_recovery.py`（R6/R14 跨轮次回滚自动恢复验证）、`tests/commit/test_coordinator.py`（C3 重复/逆序 step 拒绝）、`tests/async_save/test_communication.py`（`run_id` 隔离与 GC 不跨轮次误删）全量覆盖。

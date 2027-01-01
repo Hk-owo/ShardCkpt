@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
+import make_data
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-import make_data  # noqa: E402
-
-import api as ckpt  # noqa: E402
+import api as ckpt
 
 
 def load(out_dir: Path) -> ckpt.CheckpointData:

@@ -1,16 +1,55 @@
-"""pytest 公共夹具：把仓库内的 Python 包与数据生成器加入 sys.path。"""
+"""共享后端、训练状态和本地 S3 服务，每个用例独立创建。"""
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
+import s3_stub
 
-ROOT = Path(__file__).resolve().parents[1]
-for extra in (ROOT, ROOT / "tests", ROOT / "tests" / "fixtures", ROOT / "tests" / "sim"):
-    if str(extra) not in sys.path:
-        sys.path.insert(0, str(extra))
+from storage.object import S3Config, S3Storage
+
+
+@pytest.fixture
+def s3_server():
+    with s3_stub.start() as server:
+        yield server
+
+
+@pytest.fixture
+def s3_config(s3_server) -> dict:
+    return {
+        "bucket": "ckpt",
+        "prefix": "runs",
+        "endpoint_url": s3_server.endpoint_url,
+        "access_key_id": "test-key",
+        "secret_access_key": "test-secret",
+    }
+
+
+@pytest.fixture
+def make_storage(s3_config, request):
+    """按需创建同一服务的不同客户端，退出时先关闭客户端再停服务。"""
+
+    def create(**overrides):
+        client = S3Storage(S3Config(**{**s3_config, **overrides}))
+        request.addfinalizer(client.close)
+        return client
+
+    return create
+
+
+@pytest.fixture
+def storage(make_storage):
+    return make_storage()
+
+
+@pytest.fixture
+def disk_full(monkeypatch):
+    from storage.local import LocalStorage
+
+    def fail_write(self, key, buffer):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(LocalStorage, "write_view", fail_write)
 
 
 @pytest.fixture(autouse=True)

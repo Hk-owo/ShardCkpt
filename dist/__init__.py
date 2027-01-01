@@ -161,6 +161,10 @@ class ThreadedCollective:
         link = self._link
         key = self._obj_call
         with link.cond:
+            if not hasattr(link, "_obj_failed"):
+                link._obj_failed = set()  # type: ignore[attr-defined]
+            if key in link._obj_failed:  # type: ignore[attr-defined]
+                raise CollectiveError(f"对象交换轮次 {key} 已因超时失效，拒绝迟到参与者")
             if key not in link._obj_slots:
                 link._obj_slots[key] = [None] * self.world_size
                 link._obj_arrived[key] = 0
@@ -172,13 +176,19 @@ class ThreadedCollective:
 
             deadline = time.monotonic() + timeout
             while link._obj_arrived[key] < self.world_size:
+                if key in link._obj_failed:  # type: ignore[attr-defined]
+                    raise CollectiveError(f"对象交换轮次 {key} 已因超时失效")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    link._obj_failed.add(key)  # type: ignore[attr-defined]
+                    link.cond.notify_all()
                     raise CollectiveError(
                         f"对象交换超时：{link._obj_arrived[key]}/{self.world_size} 个 rank "
                         f"到达（{timeout}s）"
                     )
                 link.cond.wait(remaining)
+            if key in link._obj_failed:  # type: ignore[attr-defined]
+                raise CollectiveError(f"对象交换轮次 {key} 已因超时失效")
 
             out = list(slots)
 
@@ -240,6 +250,10 @@ class ThreadedCollective:
         link = self._link
         key = self._call
         with link.cond:
+            if not hasattr(link, "_failed"):
+                link._failed = set()  # type: ignore[attr-defined]
+            if key in link._failed:  # type: ignore[attr-defined]
+                raise CollectiveError(f"all-reduce 轮次 {key} 已因超时失效，拒绝迟到参与者")
             if key not in link._slots:
                 link._slots[key] = [None] * self.world_size
                 link._arrived[key] = 0
@@ -251,13 +265,19 @@ class ThreadedCollective:
 
             deadline = time.monotonic() + timeout
             while link._arrived[key] < self.world_size:
+                if key in link._failed:  # type: ignore[attr-defined]
+                    raise CollectiveError(f"all-reduce 轮次 {key} 已因超时失效")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    link._failed.add(key)  # type: ignore[attr-defined]
+                    link.cond.notify_all()
                     raise CollectiveError(
                         f"all-reduce 超时：{link._arrived[key]}/{self.world_size} 个 rank "
                         f"到达（{timeout}s）"
                     )
                 link.cond.wait(remaining)
+            if key in link._failed:  # type: ignore[attr-defined]
+                raise CollectiveError(f"all-reduce 轮次 {key} 已因超时失效")
 
             widths = {len(slot) for slot in slots if slot is not None}
             if widths != {width}:

@@ -311,16 +311,22 @@ def status_key(step: int) -> str:
     return f"{version_key(step)}/{STATUS_FILE}"
 
 
-def next_seq(keys: Sequence[str], *, current: int = 0) -> int:
+def next_seq(keys: Sequence[str], *, current: int = 0, step: int | None = None) -> int:
     """下一个序号：``max(现有 gen 前缀的 seq, current) + 1``。
 
     **纯函数**。同时看 ``list`` 结果和 STATUS 里的 ``seq``：STATUS 被外部删掉时，
     已有代目录仍能把序号顶住，``seq`` 不会回退 —— 而 ``seq`` 一旦回退，fence
-    比较就失效了。
+    比较就失效了。兼容带 ``step_N/`` 前缀的真实存储 key 与已剥离前缀的 key。
     """
     best = int(current)
+    prefix = f"{version_key(step)}/" if step is not None else None
     for key in keys:
-        head = key.split("/", 1)[0]
+        rel = key
+        if prefix is not None and rel.startswith(prefix):
+            rel = rel[len(prefix) :]
+        elif rel.startswith("step_") and "/" in rel:
+            rel = rel.split("/", 1)[1]
+        head = rel.split("/", 1)[0]
         m = _GENERATION_RE.match(head)
         if m:
             best = max(best, int(m.group(1)))
@@ -334,7 +340,14 @@ def read_status(storage: StorageBackend, step: int) -> StepStatus | None:
         payload, meta = storage.read_with_meta(key)
     except ObjectNotFoundError:
         return None
-    return StepStatus.loads(payload.decode("utf-8"), etag=meta.etag)
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise FormatError(f"{key}: not valid UTF-8: {exc}") from exc
+    status = StepStatus.loads(text, etag=meta.etag)
+    if status.step != step:
+        raise FormatError(f"{key}: STATUS records step {status.step}, expected {step}")
+    return status
 
 
 def write_status(

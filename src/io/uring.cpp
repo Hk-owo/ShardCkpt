@@ -28,9 +28,14 @@ Status ErrnoStatus(int err, std::string_view what) {
 
 class Ring::Impl {
  public:
-  ~Impl() { io_uring_queue_exit(&ring); }
+  ~Impl() {
+    if (initialized) {
+      io_uring_queue_exit(&ring);
+    }
+  }
 
-  ::io_uring ring;
+  ::io_uring ring{};
+  bool initialized = false;
 };
 
 Ring::Ring() = default;
@@ -54,6 +59,7 @@ Status Ring::Create(unsigned entries, Ring* out) {
     std::string message = "io_uring_queue_init(entries=" + std::to_string(entries) + ")";
     return ErrnoStatus(-rc, message);
   }
+  impl->initialized = true;
   out->impl_ = std::move(impl);
   return Status::OK();
 }

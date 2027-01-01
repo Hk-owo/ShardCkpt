@@ -148,7 +148,7 @@
 
 | 阶段 | 测试文件 |
 |---|---|
-| 阶段一（R1–R4, R8, R10–R12） | `tests/test_recovery_stage1.py` |
-| 阶段二（R5–R7, R9, R13, R14, R16a） | `tests/test_recovery_stage2.py`、`tests/test_local_recovery.py` |
-| 阶段三（C1–C4, R16b） | `tests/test_coordination_stage3.py` |
-| 异步 M3 通信层收口与保护集联动 | `tests/test_save_async_comm_m3.py` |
+| 阶段一（R1–R4, R8, R10–R12） | `tests/recovery/test_download_integrity.py` |
+| 阶段二（R5–R7, R9, R13, R14, R16a） | `tests/recovery/test_cluster_recovery.py`、`tests/recovery/test_local_recovery.py` |
+| 阶段三（C1–C4, R16b） | `tests/commit/test_coordinator.py` |
+| 异步 M3 通信层收口与保护集联动 | `tests/async_save/test_communication.py` |

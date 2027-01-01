@@ -24,6 +24,7 @@ CRC-32C 写进索引的 ``crc32c_chunks``；读路径按同样的块边界切 IO
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -55,12 +56,12 @@ def _build_table() -> tuple[int, ...]:
 _TABLE = _build_table()
 
 
-def _pure_crc32c(data: Any) -> int:
+def _pure_crc32c(data: Any, previous: int = 0) -> int:
     """纯 Python 查表实现（回退路径）。"""
     view = memoryview(data)
     if view.format != "B" or view.ndim != 1:
         view = view.cast("B")
-    crc = 0xFFFFFFFF
+    crc = previous ^ 0xFFFFFFFF
     table = _TABLE
     for byte in view:
         crc = table[(crc ^ byte) & 0xFF] ^ (crc >> 8)
@@ -96,6 +97,14 @@ def _chunked_crc32c(data: Any) -> int:  # pragma: no cover - 非连续 buffer �
     for start in range(0, len(view), _CHUNK_BYTES):
         crc = _extend(crc, bytes(view[start : start + _CHUNK_BYTES]))
     return crc & 0xFFFFFFFF
+
+
+def stream_crc32c_hex(chunks: Iterable[bytes]) -> str:
+    """按读取顺序计算整个对象的 CRC-32C。"""
+    crc = 0
+    for chunk in chunks:
+        crc = _extend(crc, chunk) if _extend is not None else _pure_crc32c(chunk, crc)
+    return f"{crc:08x}"
 
 
 def crc32c_hex(data: Any) -> str:

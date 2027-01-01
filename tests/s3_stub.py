@@ -75,7 +75,7 @@ class ObjectStore:
     """进程内对象表，服务与断言共用。"""
 
     def __init__(self) -> None:
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.objects: dict[str, bytes] = {}
         # upload_id -> {part_number: bytes}，complete 后合成 objects 里的对象
         self.uploads: dict[str, dict[int, bytes]] = {}
@@ -101,6 +101,7 @@ class ObjectStore:
         # 测试注入：接下来 N 次 CompleteMultipartUpload 返回 409 ConditionalRequestConflict，
         # 且这次上传被服务端判死（客户端必须重新 CreateMultipartUpload）
         self.fail_complete_times = 0
+        self.create_conflicts: dict[str, int] = {}  # 指定 key 接下来几次条件创建返回 412
         # 测试注入：key -> [status_code, ...]（每次 GET 从队头弹出并返回对应 HTTP 错误，如 503）
         self.fail_get_queue: dict[str, list[int]] = {}
         # 测试注入：key -> N（接下来 N 次 GET 在响应体中间主动断开连接模拟断流）
@@ -128,6 +129,7 @@ def _etag_in(header: str, etag: str) -> bool:
 def _make_handler(store: ObjectStore) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True  # 本地小响应的头和正文分开发送，避免等待延迟 ACK。
 
         def log_message(self, *args: object) -> None:  # 静默，避免污染 pytest 输出
             pass
@@ -170,15 +172,16 @@ def _make_handler(store: ObjectStore) -> type[BaseHTTPRequestHandler]:
                 return
 
             payload = self.rfile.read(length) if length else b""
+            # P3-02：条件判定、校验和记录与对象写入必须在同一把锁内原子执行，
+            # 且条件失败(412)时绝不覆盖既有对象的 checksum 记录！
             with store.lock:
                 existing = store.objects.get(key)
-            if self._precondition_failed(
-                key, _etag(existing) if existing is not None else None
-            ):
-                return
-            if not self._verify_checksum(key, payload, required=store.require_checksum):
-                return
-            with store.lock:
+                if self._precondition_failed(
+                    key, _etag(existing) if existing is not None else None
+                ):
+                    return
+                if not self._verify_checksum(key, payload, required=store.require_checksum):
+                    return
                 store.objects[key] = payload
             self._send(200, b"", etag=_etag(payload))
 
@@ -320,6 +323,14 @@ def _make_handler(store: ObjectStore) -> type[BaseHTTPRequestHandler]:
                         (self.command, unquote(urlparse(self.path).path), headers)
                     )
             if_none_match = headers.get("If-None-Match")
+            if if_none_match == "*":
+                with store.lock:
+                    conflict = store.create_conflicts.get(key, 0) > 0
+                    if conflict:
+                        store.create_conflicts[key] -= 1
+                if conflict:
+                    self._error(412, "PreconditionFailed", f"{key}: concurrent create")
+                    return True
             if if_none_match is not None and existing_etag is not None:
                 matched = (
                     True
@@ -637,7 +648,7 @@ class StubS3Server:
         self._httpd = _QuietServer(("127.0.0.1", 0), _make_handler(self.store))
         host, port = self._httpd.server_address[:2]
         self.endpoint_url = f"http://{host}:{port}"
-        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
 
     def __enter__(self) -> StubS3Server:
         self._thread.start()

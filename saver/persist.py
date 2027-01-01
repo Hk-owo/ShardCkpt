@@ -20,7 +20,7 @@ from commit.local import (
     write_local_generation,
     write_metadata,
 )
-from core import PlanError
+from core import FormatError, PlanError
 from core.index import BlobMeta, CheckpointIndex, ShardMeta, TensorMeta
 from core.metadata import numpy_dtype
 from planner.save_plan import SavePlan
@@ -175,10 +175,14 @@ def persist_host_buffer(
     index.validate(complete=False)
 
     scoped_root = local_run_root(root, run_id)
+    key = version_key(step)
+    if (scoped_root / key / "COMMIT").is_file():
+        raise FormatError(
+            f"{key}: 本地版本已提交，拒绝原地覆盖（请使用新的 step 或新的 run_id）"
+        )
     storage = LocalStorage(
         scoped_root, direct_io=direct_io, alignment=alignment, engine=engine
     )
-    key = version_key(step)
     gen_id: str | None = None
     if generation is not None:
         gen_id = generation.id if isinstance(generation, Generation) else str(generation)

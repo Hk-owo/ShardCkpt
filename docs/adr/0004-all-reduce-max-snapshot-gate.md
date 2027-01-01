@@ -38,4 +38,4 @@
 - 要求训练侧保证「哪些 step 触发保存」本身是全局一致的确定性调度，否则各 rank 无法同时进入 `trigger()`。
 
 ### 缓解措施 / 验证方式
-- `tests/test_gate.py`（15 条多线程 `ThreadedCollective` 用例）与 `tests/test_save_async_comm_m3.py` 锁定裁决一致、`MachineStats` 各 rank 相等、重试归约与超时全员放弃。
+- `tests/async_save/test_gate.py`（多线程 `ThreadedCollective` 用例）与 `tests/async_save/test_communication.py` 锁定裁决一致、`MachineStats` 各 rank 相等、重试归约与超时全员放弃。

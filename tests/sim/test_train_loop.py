@@ -21,6 +21,8 @@ from commit.local import committed_steps, latest_step
 from storage.local import LocalStorage
 from storage.local_load import load_local
 
+pytestmark = pytest.mark.sim
+
 SAVE_EVERY = 3
 TOTAL_STEPS = 12
 DEVICE = "cuda:0"

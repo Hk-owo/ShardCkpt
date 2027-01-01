@@ -173,12 +173,15 @@ class GateBlock(enum.IntEnum):
 
     NONE = 0
     NO_FREE_BLOCK = 1
-    INFLIGHT = 2
+    OVERSIZED = 2
+    INFLIGHT = 3
 
     def describe(self, *, max_inflight: int) -> str:
         """不依赖本地状态的通用描述（跨 rank 报原因时用）。"""
         if self is GateBlock.INFLIGHT:
             return f"在途代数已达上限 {max_inflight}，上一代还没归还 buffer"
+        if self is GateBlock.OVERSIZED:
+            return "请求超过 buffer 池上限"
         if self is GateBlock.NO_FREE_BLOCK:
             return "池里没有可用块"
         return "门闸通过"
@@ -348,8 +351,13 @@ class SnapshotManager:
     def trigger(
         self, step: int, nbytes: int = 0, *, extra_reduce: Sequence[int] = ()
     ) -> Trigger:
-        self._consume_pending_clear()
-        block, reported_by, reduced_extra = self._resolve_block(extra_reduce)
+        if self._collective is None:
+            self._consume_pending_clear()
+        block, reported_by, reduced_extra = self._resolve_block(
+            extra_reduce, nbytes=nbytes
+        )
+        if block is GateBlock.OVERSIZED:
+            raise SnapshotError(f"step {step}: rank {reported_by} 请求超过 buffer 池上限")
         decision = decide(
             block, streak=self.skipped_streak, force_after_skips=self.force_after_skips
         )
@@ -365,6 +373,10 @@ class SnapshotManager:
                 reduced_extra=reduced_extra,
             )
 
+        # P1-01：多 rank 模式下 streak 仅随全局一致的 START/SKIP 演进，在 acquire 前清零以防单 rank 分配失败导致分歧
+        if self._collective is not None:
+            self._skipped_streak = 0
+            self._pending_clear = False
         snapshot = Snapshot(
             step=step,
             nbytes=nbytes,
@@ -388,14 +400,14 @@ class SnapshotManager:
             self._pending_clear = False
 
     def _resolve_block(
-        self, extra_reduce: Sequence[int] = ()
+        self, extra_reduce: Sequence[int] = (), *, nbytes: int = 0
     ) -> tuple[GateBlock, int, tuple[int, ...]]:
         """本地原因 → 全局原因（AND 语义：任一 rank 阻塞即全体阻塞）。
 
         可顺带把 ``extra_reduce`` 拼进同一条 ``all_reduce(MAX)``（C1 搭便车全归约）。
         返回 ``(全局原因, 报出最严重原因的那个 rank, 归约后的 extra_reduce)``。
         """
-        local = self._local_block()
+        local = self._local_block(nbytes=nbytes)
         extras = [int(value) for value in extra_reduce]
         if self._collective is None:
             return local, self.rank, tuple(extras)
@@ -411,10 +423,22 @@ class SnapshotManager:
         block, reported_by = unpack_block(int(result[0]))
         return block, reported_by, tuple(int(v) for v in result[1:])
 
-    def _local_block(self) -> GateBlock:
+    def _local_block(self, *, nbytes: int = 0) -> GateBlock:
         if len(self._active) >= self.max_inflight:
             return GateBlock.INFLIGHT
-        if not self._pool.has_free():
+        can_satisfy = getattr(self._pool, "can_ever_satisfy", None)
+        if callable(can_satisfy):
+            if not can_satisfy(nbytes):
+                return GateBlock.OVERSIZED
+        else:
+            pool_max = getattr(self._pool, "max_bytes", None)
+            if pool_max is not None and nbytes > pool_max:
+                return GateBlock.OVERSIZED
+        try:
+            has_space = self._pool.has_free(nbytes)  # type: ignore[call-arg]
+        except TypeError:
+            has_space = self._pool.has_free()
+        if not has_space:
             return GateBlock.NO_FREE_BLOCK
         return GateBlock.NONE
 
@@ -438,8 +462,9 @@ class SnapshotManager:
             self._active.remove(snapshot)
         if snapshot.state is SnapshotState.COMMITTED:
             self.stats.committed += 1
-            # 只记标志，不在回调里改 streak：清零统一在 trigger() 入口兑现
-            self._pending_clear = True
+            # P1-01：多 rank 模式下 streak 仅随全局一致决策演进，不在本地回调里置 _pending_clear
+            if self._collective is None:
+                self._pending_clear = True
         elif snapshot.state is SnapshotState.ABORTED:
             self.stats.aborted += 1
         else:  # DROPPED

@@ -131,8 +131,9 @@ to_prune = sorted(versions) - window     # 最旧优先，整段删除
   2. 跨轮次回滚必须切换 `run_id`；若在同一 `run_id` 下手动将 `step` 回退到更小值，GC 保守失效（不误删，残片延后清理）。
   3. 「每 M 步永久归档一份」尚未实现，列入 [`architecture/roadmap.md`](../architecture/roadmap.md)。
 - **测试映射**：
-  - `tests/test_gc.py`：纯函数判据、执行器、热副本窗口、代际残片、只读端点、坏 `STATUS`、周期线程
-  - `tests/test_retention.py`：远端有界保留窗口、删除顺序、幂等与裁剪失败不回滚
-  - `tests/test_local_recovery.py`：本地热副本命中与回退下载
-  - `tests/test_recovery_stage1.py` / `tests/test_recovery_stage2.py`：R4 锁文件暂存清理与 R16a 过期 MPU 中止
-  - `tests/test_save_async_comm_m3.py`：异步三类动态保护集与跨 `run_id` 隔离
+  - `tests/commit/test_gc_plan.py`：纯函数判据、热副本窗口
+  - `tests/commit/test_gc.py`：执行器、代际残片、只读端点、坏 `STATUS`、周期线程
+  - `tests/commit/test_retention.py`：远端有界保留窗口、删除顺序、幂等与裁剪失败不回滚
+  - `tests/recovery/test_local_recovery.py`：本地热副本命中与回退下载
+  - `tests/recovery/test_download_integrity.py` / `tests/recovery/test_cluster_recovery.py`：R4 锁文件暂存清理与 R16a 过期 MPU 中止
+  - `tests/async_save/test_communication.py`：异步三类动态保护集与跨 `run_id` 隔离

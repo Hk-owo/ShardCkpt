@@ -115,6 +115,10 @@ def recover_version(storage: StorageBackend, step: int | None = None) -> Recover
 
     payload = _read_metadata(storage, key, record)
     index = _parse_index(key, payload)
+    if index.step != target:
+        raise FormatError(
+            f"{key}/{META_FILE}: index records step {index.step}, expected {target}"
+        )
     _check_data_files(storage, key, index, record)
     return RecoveredVersion(
         storage=storage, step=target, key=key, index=index, commit=record

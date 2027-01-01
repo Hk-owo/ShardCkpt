@@ -328,7 +328,8 @@ class _StorageWorker:
         for run_id_item, step_item in msg.get("cleanup", ()):
             try:
                 scoped = local_run_root(self.config.local_root, run_id_item)
-                delete_local_version(scoped, int(step_item))
+                if not (scoped / f"step_{step_item}" / "COMMIT").is_file():
+                    delete_local_version(scoped, int(step_item))
             except Exception:
                 pass
         protected = msg.get("protected_steps", ())
@@ -492,11 +493,13 @@ class _StorageWorker:
                     self._active_uploads[(snap_run_id, step)] = job
                 self._upload_queue.put(job)
         except BaseException as exc:
+            discard = False
             if not persisted_ok:
                 try:
-                    delete_local_version(
-                        local_run_root(self.config.local_root, snap_run_id), step
-                    )
+                    scoped = local_run_root(self.config.local_root, snap_run_id)
+                    discard = not (scoped / f"step_{step}" / "COMMIT").is_file()
+                    if discard:
+                        delete_local_version(scoped, step)
                 except Exception:
                     pass
                 self.gc.unprotect([step], tag="persisting")
@@ -504,6 +507,7 @@ class _StorageWorker:
                 self._send(
                     {
                         "op": OP_FAIL,
+                        "discard": discard,
                         "gen": gen,
                         "step": step,
                         "kind": type(exc).__name__,

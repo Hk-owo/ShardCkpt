@@ -131,7 +131,7 @@ from storage.base import (
     run_scope,
     validate_run_id,
 )
-from storage.checksum import crc32c_hex
+from storage.checksum import crc32c_hex, stream_crc32c_hex
 from storage.local import LocalStorage
 from storage.local_load import LoadReport, load_local
 from storage.recover import recover_version, verify_blob_crc32c
@@ -406,15 +406,18 @@ def _as_conditional(storage: StorageBackend, *, what: str) -> ConditionalBackend
     return storage  # type: ignore[return-value]
 
 
-def _reuse_uploaded_object(
-    storage: ConditionalBackend, object_name: str, expected_size: int
-) -> None:
-    """``If-None-Match`` 返回已存在：是幂等重传，还是同代出现了第二个写者？
+_RETRY_CHUNK = 4 << 20
 
-    大小相同视为「我上一轮已经传过这个对象」（重试幂等）；不同则同代同 key 出现了
-    两份不同内容，必须报错而不是覆盖。ETag 不作内容比对（multipart 的 ETag 不是
-    MD5），字节级一致性由对象级校验和与本地块级 CRC-32C 负责。
-    """
+
+def _reuse_uploaded_object(
+    storage: ConditionalBackend,
+    object_name: str,
+    expected_size: int,
+    *,
+    expected_bytes: bytes | None = None,
+    expected_crc32c: str | None = None,
+) -> None:
+    """``If-None-Match`` 返回已存在：严格验证内容身份，杜绝等长不同内容被当成幂等重传（P0-02）。"""
     meta = storage.head(object_name)
     if meta is None:
         raise StorageError(
@@ -425,6 +428,23 @@ def _reuse_uploaded_object(
             f"{object_name}: 同一代际里已有一个 {meta.size} 字节的对象，本 rank 这份是 "
             f"{expected_size} 字节 —— 同代同 key 出现第二个写者，拒绝覆盖"
         )
+    if expected_bytes is not None:
+        existing = storage.read(object_name)
+        if existing != expected_bytes:
+            raise FormatError(
+                f"{object_name}: 同代已存在对象内容与本次上传不一致（等长冲突），拒绝伪幂等复用"
+            )
+    elif expected_crc32c is not None:
+        # 对数据文件逐字节/CRC 核验，确保等长不同内容不会被误判为同一份数据
+        actual_crc = stream_crc32c_hex(
+            storage.read_range(object_name, offset, min(_RETRY_CHUNK, expected_size - offset))
+            for offset in range(0, expected_size, _RETRY_CHUNK)
+        )
+        if actual_crc != expected_crc32c:
+            raise FormatError(
+                f"{object_name}: 同代已存在数据对象 CRC-32C={actual_crc} 与本地 "
+                f"{expected_crc32c} 不符（等长不同内容冲突），拒绝复用"
+            )
 
 
 def upload_rank(
@@ -437,86 +457,129 @@ def upload_rank(
     run_id: str | None = None,
     cancel_event: threading.Event | None = None,
 ) -> int:
-    """把本地 ``step_<step>`` 里**本 rank** 的产物上传到对象存储，返回上传字节数。
-
-    每个 rank 只写自己那一代的前缀（``step_42/gen_x/rank_<i>/``），先数据文件、
-    再索引、最后 ``rank_<i>/COMMIT``；三个都落盘才算这个 rank 完成。这个提交点
-    同时也是「本地 ``step_<step>/`` 可以删了」的证据。
-
-    所有 key 都落在 ``step_<step>/<generation>/rank_<rank>/`` 下，写入用
-    ``If-None-Match: *``（同代同 key 不会被静默覆盖）。**写 L2 之前**做一次 fence
-    检查：若自己已不是当前代际，直接 ``FencedError`` 且不写 L2 —— 这一代因此永远
-    凑不齐，rank 0 不会把它提升为版本。
-    """
+    """把本地 ``step_<step>`` 里**本 rank** 的产物上传到对象存储，返回上传字节数。"""
     scoped_storage = run_scope(storage, run_id)
     local = LocalStorage(local_run_root(root, run_id), direct_io=False)
     key = version_prefix(step)
-    if read_commit(local, step) is None:
+
+    # P0-04：上传前严格校验本地 L1 COMMIT、.metadata 长度与 CRC-32C 及数据文件清单，
+    # 并且复用同一份已校验的 metadata 字节上传（消除 TOCTOU）。
+    local_commit = read_commit(local, step)
+    if local_commit is None:
         raise FormatError(
             f"{key}: 本地版本没有 COMMIT，先 save_local() 提交再上传"
         )
+    meta_key = f"{key}/{META_FILE}"
+    try:
+        metadata = local.read(meta_key)
+    except ObjectNotFoundError:
+        raise FormatError(f"{meta_key}: 本地已提交版本缺少 .metadata") from None
+    if len(metadata) != local_commit.metadata_bytes:
+        raise FormatError(
+            f"{meta_key}: {len(metadata)} bytes, 本地 COMMIT 记录 {local_commit.metadata_bytes}"
+        )
+    actual_meta_crc = crc32c_hex(metadata)
+    if actual_meta_crc != local_commit.metadata_crc32c:
+        raise ChecksumError(
+            f"{meta_key}: crc32c {actual_meta_crc} != 本地 COMMIT 记录 "
+            f"{local_commit.metadata_crc32c}（本地元数据已损坏，拒绝上传）",
+            file=META_FILE,
+        )
+    try:
+        meta_text = metadata.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise FormatError(f"{meta_key}: not valid UTF-8: {exc}") from exc
+    index = CheckpointIndex.loads(meta_text)
+    if index.step != step:
+        raise FormatError(
+            f"{meta_key}: 索引声明 step {index.step}，期望 {step}"
+        )
+    index.validate(complete=False)  # 单 rank 只做局部自检，全局覆盖在恢复端
 
+    # P1-16：单 rank 直调 upload_local 也要确保端点通过条件写探针
+    ensure = getattr(scoped_storage, "ensure_conditional_writes", None)
+    if callable(ensure):
+        ensure()
     conditional = _as_conditional(
         scoped_storage, what=f"upload_rank(step={step}, rank={rank})"
     )
     gen = as_generation(generation, step=step)
     if gen is None:
-        # 单 rank 便利路径：GEN 已有就复用它，否则开第一代。多 rank 必须先
-        # begin_upload() 分配，否则两次尝试的分片会混在同一代里。
         gen = resolve_generation(scoped_storage, step, ranks=(rank,))
 
-    index = CheckpointIndex.loads(local.read(f"{key}/{META_FILE}").decode("utf-8"))
-    index.validate(complete=False)  # 单 rank 只做局部自检，全局覆盖在恢复端
-
-    # L2-pre：花带宽之前先证明我还持有这一代
-    verify_holder(scoped_storage, gen)
-    # R6：同步确保本地版本目录记下当前代际标记，热副本恢复时做纯本地比对
-    existing_marker = read_local_generation(local, step)
-    if (
-        existing_marker is None
-        or existing_marker.generation != gen.id
-        or existing_marker.run_id != run_id
-    ):
-        write_local_generation(local, step, gen.id, run_id=run_id)
+    # L2-pre：花带宽之前先证明我还持有这一代，且本 rank 在 active ranks 内
+    status_before = verify_holder(scoped_storage, gen)
+    if rank not in status_before.ranks:
+        raise FencedError(
+            f"step {step} ({gen.id}): rank {rank} 不在 STATUS.active.ranks "
+            f"{status_before.ranks} 中"
+        )
 
     files = sorted(
         {shard.file for meta in index.tensors.values() for shard in meta.shards}
         | {blob.file for blob in index.blobs.values()}
     )
+    for file in files:
+        if file not in local_commit.files:
+            raise FormatError(
+                f"{key}: 索引引用文件 {file!r} 不在本地 COMMIT 清单中"
+            )
+        source = local.path_for(f"{key}/{file}")
+        if not source.is_file():
+            raise FormatError(f"{key}/{file}: 本地数据文件缺失")
+        actual_size = source.stat().st_size
+        if actual_size != local_commit.files[file]:
+            raise FormatError(
+                f"{key}/{file}: 实际大小 {actual_size} != 本地 COMMIT 记录 {local_commit.files[file]}"
+            )
+
     uploaded = 0
     sizes: dict[str, int] = {}
     for file in files:
         if cancel_event is not None and cancel_event.is_set():
             raise FencedError(f"step {step} ({gen.id}): 上传已被协调层作废取消")
-        # 本地索引里的 ``file`` 是「版本目录内的文件名」，对象 key 里加上代际与 rank
-        # 前缀，这样同 step 的不同尝试、以及各 rank 的产物互不覆盖。
         object_name = data_key(step, rank, file, gen)
         source = local.path_for(f"{key}/{file}")
         expected = source.stat().st_size
         outcome = conditional.write_file(object_name, source, if_none_match=True)
         if not outcome.written:
-            _reuse_uploaded_object(conditional, object_name, expected)
+            with source.open("rb") as stream:
+                local_data_crc = stream_crc32c_hex(iter(lambda: stream.read(_RETRY_CHUNK), b""))
+            _reuse_uploaded_object(
+                conditional,
+                object_name,
+                expected,
+                expected_crc32c=local_data_crc,
+            )
         sizes[file] = expected
         uploaded += expected
 
     if cancel_event is not None and cancel_event.is_set():
         raise FencedError(f"step {step} ({gen.id}): 上传已被协调层作废取消")
 
-    metadata = local.read(f"{key}/{META_FILE}")
     object_name = index_key(step, rank, gen)
     outcome = conditional.put_if_absent(object_name, metadata)
     if not outcome.written:
-        _reuse_uploaded_object(conditional, object_name, len(metadata))
+        _reuse_uploaded_object(
+            conditional, object_name, len(metadata), expected_bytes=metadata
+        )
     uploaded += len(metadata)
 
     if cancel_event is not None and cancel_event.is_set():
         raise FencedError(f"step {step} ({gen.id}): 上传已被协调层作废取消")
 
+    # P1-05：写 L2 COMMIT 前再次做 fence 检查，缩小大对象上传期间被接管的窗口
+    status_l2 = verify_holder(scoped_storage, gen)
+    if rank not in status_l2.ranks:
+        raise FencedError(
+            f"step {step} ({gen.id}): rank {rank} 不在 STATUS.active.ranks 中"
+        )
+
     record = RankCommit(
         step=step,
         rank=rank,
         metadata_bytes=len(metadata),
-        metadata_crc32c=crc32c_hex(metadata),
+        metadata_crc32c=actual_meta_crc,
         files=sizes,
         generation=gen.id,
         seq=gen.seq,
@@ -525,8 +588,19 @@ def upload_rank(
     object_name = rank_commit_key(step, rank, gen)
     outcome = conditional.put_if_absent(object_name, payload)
     if not outcome.written:
-        _reuse_uploaded_object(conditional, object_name, len(payload))
+        _reuse_uploaded_object(
+            conditional, object_name, len(payload), expected_bytes=payload
+        )
     uploaded += len(payload)
+
+    # P0-02：只有在 L2 校验/上传全部通过后，才把本地 GENERATION 绑定到该 generation
+    existing_marker = read_local_generation(local, step)
+    if (
+        existing_marker is None
+        or existing_marker.generation != gen.id
+        or existing_marker.run_id != run_id
+    ):
+        write_local_generation(local, step, gen.id, run_id=run_id)
     return uploaded
 
 
@@ -663,6 +737,10 @@ def promote_remote_tails(
         ]
         if strays:
             continue
+        # P0-05：提升尾巴前必须严格验证全部 rank 的 L2 内容、.metadata CRC、数据文件存在与大小、
+        # 跨 rank 元数据一致性及全局覆盖完整性，绝不提升坏代并误删唯一有效旧代。
+        if not _verify_tail_generation_complete(scoped, step, gen, status.ranks, keys):
+            continue
         try:
             promoted.append(
                 finalize_upload(
@@ -677,6 +755,81 @@ def promote_remote_tails(
         except (FormatError, FencedError):
             continue
     return promoted
+
+
+def _verify_tail_generation_complete(
+    scoped: StorageBackend,
+    step: int,
+    gen: Generation,
+    ranks: tuple[int, ...],
+    keys: set[str],
+) -> bool:
+    """P0-05：深度核验候选尾巴代际的全部 L2、索引摘要、数据对象与全局覆盖。"""
+    shards: dict[str, list[ShardMeta]] = {}
+    metas: dict[str, TensorMeta] = {}
+    blobs: dict[str, BlobMeta] = {}
+    for rank in ranks:
+        try:
+            raw_commit = scoped.read(rank_commit_key(step, rank, gen))
+            rc = RankCommit.loads(raw_commit.decode("utf-8"))
+        except (ObjectNotFoundError, FormatError, UnicodeDecodeError, StorageError):
+            return False
+        if rc.step != step or rc.rank != rank or rc.generation != gen.id or rc.seq != gen.seq:
+            return False
+        try:
+            raw_meta = scoped.read(index_key(step, rank, gen))
+        except (ObjectNotFoundError, StorageError):
+            return False
+        if len(raw_meta) != rc.metadata_bytes or crc32c_hex(raw_meta) != rc.metadata_crc32c:
+            return False
+        try:
+            rank_index = CheckpointIndex.loads(raw_meta.decode("utf-8"))
+        except (FormatError, UnicodeDecodeError):
+            return False
+        if rank_index.step != step:
+            return False
+        # 核验索引引用的每个数据对象均存在于本代前缀且大小与 L2 一致
+        referenced_files = {
+            s.file for m in rank_index.tensors.values() for s in m.shards
+        } | {b.file for b in rank_index.blobs.values()}
+        for fname in referenced_files:
+            if fname not in rc.files:
+                return False
+            dkey = data_key(step, rank, fname, gen)
+            if dkey not in keys:
+                return False
+            head_meta = scoped.head(dkey)
+            if head_meta is None or head_meta.size != int(rc.files[fname]):
+                return False
+        for name, meta in rank_index.tensors.items():
+            existing = metas.setdefault(name, meta)
+            if (existing.global_shape, existing.dtype) != (meta.global_shape, meta.dtype):
+                return False
+            shards.setdefault(name, []).extend(
+                replace(s, file=f"rank_{rank}/{s.file}") for s in meta.shards
+            )
+        for name, blob in rank_index.blobs.items():
+            if name in blobs:
+                return False
+            blobs[name] = replace(blob, file=f"rank_{rank}/{blob.file}")
+
+    merged = CheckpointIndex(
+        tensors={
+            name: TensorMeta(
+                global_shape=metas[name].global_shape,
+                dtype=metas[name].dtype,
+                shards=tuple(entries),
+            )
+            for name, entries in shards.items()
+        },
+        blobs=blobs,
+        step=step,
+    )
+    try:
+        merged.validate()
+    except (FormatError, PlanError):
+        return False
+    return True
 
 
 def finalize_upload(
@@ -965,7 +1118,16 @@ def open_object_version(
                 f"{base}/rank_{rank}/{META_FILE} 声明 step {rank_index.step}，期望 {target}"
             )
         for name, meta in rank_index.tensors.items():
-            metas.setdefault(name, meta)
+            existing_meta = metas.setdefault(name, meta)
+            if (existing_meta.global_shape, existing_meta.dtype) != (
+                meta.global_shape,
+                meta.dtype,
+            ):
+                raise FormatError(
+                    f"{key}: 张量 {name!r} 跨 rank 元数据冲突（rank {rank} 声明 "
+                    f"{(meta.global_shape, meta.dtype)}，先前声明 "
+                    f"{(existing_meta.global_shape, existing_meta.dtype)}）"
+                )
             shards.setdefault(name, []).extend(
                 replace(shard, file=f"rank_{rank}/{shard.file}") for shard in meta.shards
             )
@@ -1438,10 +1600,18 @@ def check_local_copy(
         if status is None or status.committed is None:
             return LocalCopyCheck(target, False, REMOTE_NOT_COMMITTED)
         target_generation = status.committed.generation.id
+        committed_ranks = status.committed.ranks
     else:
         if step is None:
             raise ValueError("target_generation requires explicit step")
         target = step
+        status = read_status(scoped_remote, target)
+        if status is None or status.committed is None:
+            return LocalCopyCheck(target, False, REMOTE_NOT_COMMITTED)
+        committed_ranks = status.committed.ranks
+
+    if status.committed.generation.id != target_generation:
+        return LocalCopyCheck(target, False, GENERATION_MISMATCH)
 
     local = LocalStorage(local_dir, direct_io=False)
     try:
@@ -1451,15 +1621,35 @@ def check_local_copy(
     if commit_record is None:
         return LocalCopyCheck(target, False, NO_LOCAL_COPY)
 
-    # R6：纯本地比对代际标记文件
+    # R6 + P1-03：严格比对代际标记与 run_id
     try:
         marker = read_local_generation(local, target)
     except FormatError:
         return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY, corrupted=True)
     if marker is None or marker.generation != target_generation:
         return LocalCopyCheck(target, False, GENERATION_MISMATCH)
-    if run_id is not None and marker.run_id not in (None, run_id):
+    if marker.run_id != run_id:
         return LocalCopyCheck(target, False, GENERATION_MISMATCH)
+
+    # 远端与本地记录冲突无法证明本地损坏，保留热副本。
+    try:
+        if len(committed_ranks) == 1:
+            rank = committed_ranks[0]
+            raw = scoped_remote.read(rank_commit_key(target, rank, target_generation))
+            l2 = RankCommit.loads(raw.decode("utf-8"))
+            if (
+                (l2.step, l2.rank, l2.generation) != (target, rank, target_generation)
+                or l2.metadata_crc32c != commit_record.metadata_crc32c
+                or l2.metadata_bytes != commit_record.metadata_bytes
+            ):
+                return LocalCopyCheck(target, False, GENERATION_MISMATCH)
+        else:
+            # 只读远端索引和提交记录，确认完整的张量、分片校验和与小状态。
+            global_index = open_object_version(
+                scoped_remote, target, expected_generation=target_generation
+            ).index
+    except (FormatError, ChecksumError, PlanError, UnicodeDecodeError, StorageError):
+        return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY)
 
     try:
         version = recover_version(local, target)
@@ -1467,6 +1657,25 @@ def check_local_copy(
         return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY, corrupted=True)
     except PlanError:
         return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY, corrupted=False)
+
+    if len(committed_ranks) > 1:
+        owners = {file.split("/", 1)[0] for file in _version_files(global_index)}
+        if len(owners) > 1:
+            return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY)
+        prefix = next(iter(owners), "") + "/"
+        tensors = {
+            name: replace(
+                meta,
+                shards=tuple(replace(s, file=prefix + s.file) for s in meta.shards),
+            )
+            for name, meta in version.index.tensors.items()
+        }
+        blobs = {
+            name: replace(blob, file=prefix + blob.file)
+            for name, blob in version.index.blobs.items()
+        }
+        if tensors != global_index.tensors or blobs != global_index.blobs:
+            return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY)
 
     targets = targets_for_layout(
         version.index, tp=tp, tp_rank=tp_rank, shard_dims=shard_dims
@@ -1704,26 +1913,42 @@ def load_checkpoint_version(
     """
     peer = _normalize_collective(collective, world_size)
     effective_run_id = source_run_id if source_run_id is not None else run_id
-    if effective_run_id is not None:
-        validate_run_id(effective_run_id)
-    if run_id is not None:
-        validate_run_id(run_id)
-
-    # 第 1 步：选版广播（只有 rank 0 探查远端）
+    # 第 1 步：选版广播（只有 rank 0 探查远端，同时广播 effective_run_id 锁定恢复轮次 — P1-03）
     discovery = (
-        _discover_candidates_rank0(
-            storage,
-            step=step,
-            skip_corrupt_status=skip_corrupt_status,
-            promote_tails=promote_tails,
-            run_id=effective_run_id,
-        )
+        {
+            **_discover_candidates_rank0(
+                storage,
+                step=step,
+                skip_corrupt_status=skip_corrupt_status,
+                promote_tails=promote_tails,
+                run_id=effective_run_id,
+            ),
+            "run_id": effective_run_id,
+        }
         if peer.rank == 0
         else None
     )
     discovery = peer.broadcast_object(discovery, root=0)
     if discovery["error"] is not None:
         raise discovery["error"]
+    broadcast_run_id = discovery.get("run_id")
+    mismatch = LOAD_FATAL if effective_run_id != broadcast_run_id else LOAD_OK
+    try:
+        if run_id is not None:
+            validate_run_id(run_id)
+        if effective_run_id is not None:
+            validate_run_id(effective_run_id)
+    except ValueError:
+        mismatch = LOAD_FATAL + 1
+    verdict = peer.all_reduce_max_int64([mismatch])[0]
+    if verdict > LOAD_FATAL:
+        raise ValueError("invalid run_id on one or more ranks")
+    if verdict:
+        raise FormatError(
+            "存在 rank 的恢复轮次 run_id 与 rank 0 锁定的 "
+            f"{broadcast_run_id!r} 不一致，拒绝跨轮次混合恢复"
+        )
+    effective_run_id = broadcast_run_id
 
     candidates: list[tuple[int, str]] = [
         (int(c[0]), str(c[1])) for c in discovery["candidates"]

@@ -40,4 +40,4 @@
 - `planner="local"` 下若训练框架本身传错跨 rank 分片坐标，发现时机从提交期后移到恢复期（可通过开启 `planner="gathered"` 在写盘前前置拦截）。
 
 ### 缓解措施 / 验证方式
-- `tests/test_object_upload.py`、`tests/test_generation.py`、`tests/test_recovery_stage1.py`（R11）、`tests/test_coordination_stage3.py`（C4/R16b 尾巴提升）与 `tests/test_save_async_comm_m3.py` 验证完整闭环。
+- `tests/commit/test_object_upload.py`、`tests/commit/test_generation.py`、`tests/recovery/test_download_integrity.py`（R11）、`tests/commit/test_coordinator.py`（C4/R16b 尾巴提升）与 `tests/async_save/test_communication.py` 验证完整闭环。

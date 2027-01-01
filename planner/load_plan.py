@@ -176,6 +176,7 @@ class ReadItem:
     dtype: str
     spans: tuple[CopySpan, ...]
     strategy: str = "contiguous"
+    shard_offset: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "read_offsets", tuple(int(v) for v in self.read_offsets))
@@ -482,6 +483,7 @@ def _read_item(
             ),
         ),
         strategy=strategy,
+        shard_offset=shard.byte_offset,
     )
 
 
@@ -502,6 +504,8 @@ def _merge(items: list[ReadItem]) -> list[ReadItem]:
 
 def _can_merge(left: ReadItem, right: ReadItem) -> bool:
     if left.fqn != right.fqn or left.file != right.file:
+        return False
+    if left.shard_offset != right.shard_offset:
         return False
     if left.end != right.byte_offset:
         return False
@@ -533,6 +537,7 @@ def _combine(left: ReadItem, right: ReadItem) -> ReadItem:
         dtype=left.dtype,
         spans=tuple(spans),
         strategy=left.strategy,
+        shard_offset=left.shard_offset,
     )
 
 

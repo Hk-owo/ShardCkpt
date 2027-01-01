@@ -21,7 +21,7 @@
 
 拼起来的 key 集合完全满足 `finalize_upload` 的检查；恢复端合并两份 `.metadata` 后 `index.validate()` 也会通过（分片区域按 rank 划分，跨尝试相同）。于是恢复端**静默拿到「rank 0 的旧状态 + rank 1..3 的新状态」**。块级 CRC 只证明「存的 = 当初写的」，抓不到这个问题。
 
-`tests/test_generation.py::test_retry_does_not_mix_generations` 是它的回归用例。
+`tests/commit/test_generation.py::test_retry_does_not_mix_generations` 是它的回归用例。
 
 ### 缺口 2：落后的写者与跨 key 窗口
 
@@ -193,7 +193,7 @@ L2:          put_if_absent(...)      # 412 时 head 比对大小：幂等重跑 
 
 | 性质 | 用例 |
 |---|---|
-| CAS 原语、条件只挂在 complete 上、409 重开 MPU | `tests/test_conditional.py` |
+| CAS 原语、条件只挂在 complete 上、409 重开 MPU | `tests/io/test_conditional.py` |
 | acquire 的 CAS / 重试 / 超限 | `test_generation.py::test_acquire_*` |
 | 落后写者写不了 L2 / 旧代提交不了 STATUS | `test_generation.py::test_stale_writer_*`、`test_finalize_with_stale_generation_is_rejected` |
 | 单点 CAS 消除并发窗口（list 期间被抢代必然 412） | `test_generation.py::test_stale_generation_cannot_commit_after_new_generation_acquires_status` |
@@ -203,5 +203,5 @@ L2:          put_if_absent(...)      # 412 时 head 比对大小：幂等重跑 
 | 伪造混代 L2 / v1 格式被拒 | `test_generation.py::test_recovery_rejects_mismatched_*`、`test_rank_commit_rejects_legacy_v1_format` |
 | 未提交 STATUS 被跳过、坏 STATUS fail-closed | `test_generation.py::test_latest_remote_step_skips_uncommitted_status_and_fails_on_corrupt_status` |
 | 幂等重跑不产生写入 | `test_generation.py::test_finalize_is_idempotent_without_extra_writes` |
-| 代际残片判据 / 删除顺序 / 只读端点 / 坏 STATUS | `tests/test_gc.py` |
-| 保留窗口整段删（含 STATUS 优先删） | `tests/test_retention.py` |
+| 代际残片判据 / 删除顺序 / 只读端点 / 坏 STATUS | `tests/commit/test_gc.py` |
+| 保留窗口整段删（含 STATUS 优先删） | `tests/commit/test_retention.py` |

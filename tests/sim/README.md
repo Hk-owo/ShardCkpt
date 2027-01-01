@@ -5,21 +5,18 @@
 
 ## 为什么需要这一层
 
-现有 431 个用例大多是**单点**的：保存能写、索引能解析、planner 求交正确、S3 后端
-语义对。它们各自的假设没人交叉验证过：
+仿真测试串联保存、上传、提交和恢复，验证以下跨模块行为。
 
 - 「保存时写的字节」和「恢复时读的字节」是不是同一份（版本隔离、换布局）
 - 多 rank 各写一片之后，拼起来的索引是否真能恢复（rank 间写者分配）
 - 写到一半崩溃时，恢复端会不会吐出半份数据（提交点语义）
 - 一次训练要存几百次，pinned 池、fd、请求数会不会随步数增长（资源）
 
-这些只有把组件拼成**生命周期**才暴露，而且要能在 CI 上跑几秒而不是几小时。
-
 ## 运行方式
 
 ```bash
-.venv/bin/python -m pytest tests/sim -q              # 默认套件（25 个用例，约 2s）
-.venv/bin/python -m pytest tests/sim -m workload -s  # 规模/性能仿真（另 2 个，约 1s）
+.venv/bin/python -m pytest tests/sim -q              # 默认仿真套件，也可用 -m sim
+.venv/bin/python -m pytest tests/sim -m workload -s  # 规模/性能仿真
 .venv/bin/python -m pytest -q                        # 全仓（sim 已并入默认套件）
 ```
 
@@ -29,7 +26,7 @@
 | `workload` | 规模与性能仿真，默认排除（`pytest.ini` 的 `-m "not workload"`） |
 
 `tests/sim/sim.py` 是仿真部件（伪训练状态、device 张量构造、rank0 汇总），
-`tests/sim/conftest.py` 把本目录加进 `sys.path` 并提供默认 `state` 夹具。
+`pytest.ini` 配置测试导入路径，`tests/conftest.py` 提供默认 `state` 夹具。
 
 ## 已有基础（可以放心依赖）
 
@@ -52,7 +49,7 @@
 - 引擎差分：`save_local(engine="python")` 与 `"native"` 产出的数据文件字节、
   `.metadata` JSON 逐字节相同（native 未构建时自动 skip）
 - S3 后端契约：`s3_stub` 与 docker MinIO 跑同一套用例，靠 `mark.s3_real` 分流
-- 现状：`tests/test_local_read.py` 已有一条「python 引擎读出同样字节」，但**没有**
+- 现状：`tests/io/test_local_read.py` 已有一条「python 引擎读出同样字节」，但**没有**
   写侧的引擎差分，也没有 backend 契约层
 
 ### L1 单进程训练 loop 仿真 — ✅ 已落地
@@ -95,17 +92,11 @@ collective。真 gather 落地后把这个函数换成通信实现，**用例一
 
 | 用例 | 守的性质 |
 |---|---|
-| `test_crash_before_commit_leaves_version_invisible` | 子进程写完数据与 `.metadata`、在写 COMMIT 前被 `SIGKILL`：目录有残缺、无 COMMIT，没有更新的提交，旧版本仍完整可读 |
-| `test_resaving_a_committed_step_crashes_fail_closed[2 种]` | **重存同一个 step** 崩在写 COMMIT 前 / 写 `.metadata` 前：本地层没有代际隔离，这一版报废（`COMMIT` 还在、`latest_step()` 仍指向它），但两道门分别报错 —— 索引 CRC-32C（元数据门）与块 CRC-32C（数据门），绝不返回半份数据 |
-| `test_failed_resave_deletes_the_previously_committed_version` | 重存同一 step 在 `PERSISTING` 阶段失败：`ABORTED` 清理删的是**整个 `step_N/`**，上一份已提交版本一起消失；与 `DROPPED`（`SNAPSHOTTING` 阶段失败，什么都不清理）语义相反 |
+| `test_crash_before_commit_leaves_version_invisible` | 新 step 在写索引或 COMMIT 前被 SIGKILL。检查实际残留文件，并验证旧版本仍完整可读 |
+| `test_resaving_a_committed_step_is_rejected_and_preserves_old_version` | 正常和模拟磁盘满两种条件下都拒绝覆盖已提交版本，逐文件校验摘要并重新加载 |
 | `test_commit_gate_rejects_damaged_version[5 种]` | COMMIT 缺失 / `.metadata` 截断 / 数据文件缺失 / 数据文件截断 / COMMIT 清单漏文件 —— 全部在读第一个张量前 `FormatError` |
 | `test_write_failure_leaves_no_newer_commit` | 写失败 → 没有更新的已提交版本，`latest_step()` 仍指向上一个版本 |
 | `test_local_corruption_detected_by_default` | 改一个字节：默认按块 CRC-32C 校验，在读数据前抛 `ChecksumError`；显式 `verify_crc=False` 时才放行 |
-
-崩溃注入是**确定性**的：不按时间随机 kill，而是让某一步直接 `SIGKILL`
-（`sim.save_rank_then_die(before="commit" | "metadata")`）。首次保存只会落在
-「数据齐、提交点缺失」；重存同一个 step 时还能落在「数据已换、索引与提交点未换」那
-一步 —— 那是本地层没有代际隔离才会出现的半成品。
 
 ### L4 规模与性能仿真 — ✅ 最小版本落地
 
@@ -123,9 +114,9 @@ load ≈ 500 MiB/s、峰值 RSS ≈ 240 MiB。
 ## 上传链路（已落地，测试不在本目录）
 
 `storage/upload.py` 的上传闭环按「每 rank 独立上传 + rank 0 只 `list` 检查」实现，
-用例在 `tests/test_object_upload.py`（10 个，走进程内 `s3_stub`）。它和本目录的分工：
+用例在 `tests/commit/test_object_upload.py`（走进程内 `s3_stub`）。它和本目录的分工：
 
-| | tests/sim/ | tests/test_object_upload.py |
+| | tests/sim/ | tests/commit/test_object_upload.py |
 |---|---|---|
 | 对象 | 本地目录闭环（发现 `save_local` 单 rank 校验缺陷的地方） | S3 上传闭环（PUT / Range GET / list / 分片 COMMIT / 版本 COMMIT） |
 | 多 rank | `sim.merge_rank_versions()` test-only 汇总旁路 | 每 rank 独立上传，**没有汇总**，rank 0 只 list |
@@ -134,10 +125,10 @@ load ≈ 500 MiB/s、峰值 RSS ≈ 240 MiB。
 上传侧已经落地：**代际隔离与 fence**（`step_N/<gen>/rank_r/`，`STATUS` 用 S3 条件写做
 CAS，落后写者写不了 L2、旧代提交不了 L3 —— 规格见 `docs/design/generation-and-fence.md`）、
 **大文件分块流式上传**（条件挂在 `CompleteMultipartUpload` 上）、**条件写原语与端点
-能力探针**（`tests/test_conditional.py` / `tests/test_generation.py`）。**上传成功后
+能力探针**（`tests/io/test_conditional.py` / `tests/commit/test_generation.py`）。**上传成功后
 的本地清理**（最新 1 代留作热副本）与**对象存储侧的有界保留**见「回收链路」一节的
-``commit/gc.py``（用例在 `tests/test_gc.py` / `tests/test_retention.py` /
-`tests/test_local_recovery.py`）。
+``commit/gc.py``（用例在 `tests/commit/test_gc.py` / `tests/commit/test_retention.py` /
+`tests/recovery/test_local_recovery.py`）。
 
 上传侧待补：失败重试与后台上传队列（`save_async`）、`dist/` 真 gather/broadcast
 （现在代际广播借用 `all_reduce(MAX)`）。
@@ -161,14 +152,14 @@ CAS，落后写者写不了 L2、旧代提交不了 L3 —— 规格见 `docs/de
 
 | | 谁测 |
 |---|---|
-| 残片判据纯函数（删谁 / 留谁 / 为什么） | `tests/test_gc.py::test_plan_*` 等 9 条 |
-| 执行器（dry_run / 上传后回收 / 残片 / 幂等 / 远端不可达） | `tests/test_gc.py` 8 条 |
-| 周期线程（启动即跑 / 远端挂了继续跑） | `tests/test_gc.py` 2 条 |
-| 有界保留（窗口 / 删除顺序 / dry_run / 幂等 / 裁剪失败） | `tests/test_retention.py` 10 条 |
-| 代际残片（判据 / 执行器 / 单代删除顺序 / 只读端点） | `tests/test_gc.py` 8 条 |
-| 本地恢复层（窗口 / 不越权的保留 / `keep_local=0`） | `tests/test_gc.py` 6 条 |
-| 本地优先恢复（热副本 / 回落 / 强制下载） | `tests/test_local_recovery.py` 7 条 |
-| 代际与 fence（CAS acquire / 落后写者 / 混代拒绝 / 恢复） | `tests/test_generation.py` 22 条 |
+| 残片判据纯函数（删谁 / 留谁 / 为什么） | `tests/commit/test_gc_plan.py` |
+| 执行器（dry_run / 上传后回收 / 残片 / 幂等 / 远端不可达） | `tests/commit/test_gc.py` |
+| 周期线程（启动即跑 / 远端挂了继续跑） | `tests/commit/test_gc.py` |
+| 有界保留（窗口 / 删除顺序 / dry_run / 幂等 / 裁剪失败） | `tests/commit/test_retention.py` |
+| 代际残片（判据 / 执行器 / 单代删除顺序 / 只读端点） | `tests/commit/test_gc.py` |
+| 本地恢复层（窗口 / 不越权的保留 / `keep_local=0`） | `tests/commit/test_gc_plan.py` |
+| 本地优先恢复（热副本 / 回落 / 强制下载） | `tests/recovery/test_local_recovery.py` |
+| 代际与 fence（CAS acquire / 落后写者 / 混代拒绝 / 恢复） | `tests/commit/test_generation.py` |
 | 长跑不泄漏（目录数、池、fd） | 本目录的 `test_many_steps_reuse_one_pool_without_leaking` 尚未接入 GC |
 
 ## 待补全清单
@@ -181,7 +172,7 @@ CAS，落后写者写不了 L2、旧代提交不了 L3 —— 规格见 `docs/de
 collective 就是死锁。现在改为**一次 `all-reduce(MAX)` 统一裁决** —— 本地原因只是输入，
 任一 rank 报「开不了新一代」则全体一致地 `SKIP` / `FORCE_WAIT`。
 
-- 规格与设计细节：`docs/design/snapshot-gate.md`；用例：`tests/test_gate.py`（15 条，同进程
+- 规格与设计细节：`docs/design/snapshot-gate.md`；用例：`tests/async_save/test_gate.py`（同进程
   `dist.ThreadedCollective` 并发多 rank）。
 - 已锁住：「rank 1 池满、rank 0 空闲」⇒ 全体 `SKIP` 且 rank 0 一个字节都不分配；
   裁决序列逐 step 相等；`MachineStats.skipped/forced` 各 rank 相等；
@@ -208,7 +199,7 @@ collective 就是死锁。现在改为**一次 `all-reduce(MAX)` 统一裁决** 
 5. **L0 契约层**：`DeviceBackend` 契约参数化 + 写侧 python/native 引擎差分。
 6. **真机切换**：`CudaBackend` 骨架 + `mark.gpu`；docker MinIO（`mark.s3_real`）；
    两台机器上的跨机读取演练。
-7. **后台保存（✅ 已落地）**：`tests/sim/test_async_train_loop.py`（`save_async` + `NodeComm` + `AsyncSaver` + S3 后台上传仿真；单元测试见 `tests/test_shm_probe.py`、`tests/test_save_async_local.py`、`tests/test_save_async_faults.py`、`tests/test_save_async_comm_m3.py`）。
+7. **后台保存（✅ 已落地）**：`tests/sim/test_async_train_loop.py`（`save_async` + `NodeComm` + `AsyncSaver` + S3 后台上传仿真；单元测试见 `tests/async_save/test_shm_probe.py`、`tests/async_save/test_save_async_local.py`、`tests/async_save/test_save_async_faults.py`、`tests/async_save/test_communication.py`）。
 8. **`tiers/`**：分层存储落地后，仿真「本地命中 / 远端回源 / 副本选版本」。
 9. **规模外推表**：把 L4 的 64 MiB 实测按 `state_dict` 体量线性外推到 7B/70B，
    给出「一次检查点预计耗时/带宽」的换算表。

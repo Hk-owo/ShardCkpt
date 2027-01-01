@@ -17,7 +17,6 @@ Python 侧只从这里拿 C++ 能力，不要直接 ``import ckpt_native``。
 
 from __future__ import annotations
 
-import ctypes
 import importlib
 import sys
 from pathlib import Path
@@ -90,11 +89,9 @@ class AlignedView:
 
     def __init__(self, buffer: Any) -> None:
         self.buffer = buffer
-        # ctypes 数组的 memoryview 格式是 '<B'，不支持切片赋值；cast 成 'B' 才能当
-        # 普通可写字节缓冲区用（C 连续，cast 不需要复制）。
-        self.view = memoryview(
-            (ctypes.c_ubyte * buffer.size).from_address(buffer.address)
-        ).cast("B")
+        # P0-13：直接通过 PyAlignedBuffer 的 pybind11 buffer protocol 构建 memoryview，
+        # 让 memoryview 持有底层 C++ buffer 的真实引用，彻底消除 ctypes.from_address UAF。
+        self.view = memoryview(buffer)
 
     def __len__(self) -> int:
         return self.buffer.size
