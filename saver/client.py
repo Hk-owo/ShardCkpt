@@ -1162,7 +1162,7 @@ class AsyncSaver:
                     elif mop in (OP_DONE, OP_FAIL):
                         g = int(msg["gen"])
                         info = io_inflight.pop(g, None)
-                        if mop == OP_FAIL and info is not None:
+                        if mop == OP_FAIL and info is not None and msg.get("discard", True):
                             pair = (info["run_id"], int(info["step"]))
                             if pair not in self._discarded:
                                 self._discarded.append(pair)

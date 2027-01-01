@@ -110,7 +110,7 @@ C++ 层全程不抛异常，所有可能失败的操作返回轻量值对象 `ck
 | 覆盖内容 | 测试文件 |
 |---|---|
 | C++ `Ring`、`LocalFile`（`O_DIRECT`、短读、原子 rename、对齐校验） | `tests/cpp/local_file_test.cpp` |
-| `ckpt_native` Python 绑定、GIL、零拷贝、跨线程拒绝 | `tests/test_native.py` |
-| 本地写/读闭环、双引擎一致性、窗口化 staging | `tests/test_local_write.py`、`tests/test_local_read.py` |
-| CRC-32C 算法、均匀切块、扩读合并、篡改拦截 | `tests/test_checksum.py`、`tests/test_crc_chunks.py`、`tests/test_crc_io.py` |
-| 恢复门禁与小状态强制 CRC 校验 | `tests/test_recovery_stage1.py`、`tests/sim/test_fault.py` |
+| `ckpt_native` Python 绑定、GIL、零拷贝、跨线程拒绝 | `tests/io/test_native.py` |
+| 本地写/读闭环、双引擎一致性、窗口化 staging | `tests/io/test_local_write.py`、`tests/io/test_local_read.py` |
+| CRC-32C 算法、均匀切块、扩读合并、篡改拦截 | `tests/io/test_checksum.py`、`tests/io/test_crc_chunks.py`、`tests/io/test_crc_io.py` |
+| 恢复门禁与小状态强制 CRC 校验 | `tests/recovery/test_download_integrity.py`、`tests/sim/test_fault.py` |

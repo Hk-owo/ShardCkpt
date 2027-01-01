@@ -37,4 +37,4 @@
 - 查找最新版本需要列举前缀（`list`）；在当前有界保留（默认 `keep=3`）与 `run_id` 隔离下，前缀内 step 数量恒定在个位数，列举开销可忽略。
 
 ### 缓解措施 / 验证方式
-- `tests/test_local_write.py`、`tests/test_object_upload.py`、`tests/test_gc.py`、`tests/test_retention.py` 验证无 `latest` 扫描、L2 门禁与镜像删除顺序。
+- `tests/io/test_local_write.py`、`tests/commit/test_object_upload.py`、`tests/commit/test_gc.py`、`tests/commit/test_retention.py` 验证无 `latest` 扫描、L2 门禁与镜像删除顺序。

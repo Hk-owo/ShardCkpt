@@ -42,4 +42,4 @@
 - 若未切换 `run_id` 而手动回退 step 号，残片判据保守失效（不会误删，但旧残片需人工清理或待 step 追平后回收）。
 
 ### 缓解措施 / 验证方式
-- `tests/test_gc.py`、`tests/test_retention.py`、`tests/test_local_recovery.py`、`tests/test_save_async_comm_m3.py` 全面覆盖各类边界与竞态。
+- `tests/commit/test_gc.py`、`tests/commit/test_retention.py`、`tests/recovery/test_local_recovery.py`、`tests/async_save/test_communication.py` 全面覆盖各类边界与竞态。

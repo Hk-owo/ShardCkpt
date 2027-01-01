@@ -110,8 +110,8 @@ while True:
 
 | 覆盖内容 | 测试文件 |
 |---|---|
-| `D2HStream` 拷贝与异步回调 | `tests/test_d2h.py` |
-| `PinnedBufferPool` 复用、扩容、反压与 `default_pool` | `tests/test_pinned.py`、`tests/test_default_pool.py` |
-| `SnapshotManager` 状态转移与 buffer 精确一次归还 | `tests/test_machine.py` |
-| 跨 rank 门闸一致性、`FORCE_WAIT` 重试归约、超时全员放弃 | `tests/test_gate.py` |
-| `dist` 对象集合通信原语与超时 | `tests/test_dist_objects.py` |
+| `D2HStream` 拷贝与异步回调 | `tests/async_save/test_d2h.py` |
+| `PinnedBufferPool` 复用、扩容、反压与 `default_pool` | `tests/async_save/test_pinned.py`、`tests/async_save/test_default_pool.py` |
+| `SnapshotManager` 状态转移与 buffer 精确一次归还 | `tests/async_save/test_machine.py` |
+| 跨 rank 门闸一致性、`FORCE_WAIT` 重试归约、超时全员放弃 | `tests/async_save/test_gate.py` |
+| `dist` 对象集合通信原语与超时 | `tests/async_save/test_dist_objects.py` |

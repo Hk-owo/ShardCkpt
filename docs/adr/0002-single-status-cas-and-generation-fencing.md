@@ -40,4 +40,4 @@
 - `STATUS` 是单 step 内的单点 CAS 对象，若被外部人为删除，该 step 立即不可恢复（GC 会降级保护最大序号代目录避免误删）。
 
 ### 缓解措施 / 验证方式
-- `tests/test_conditional.py`（16 条 CAS 与 409 MPU 重开用例）与 `tests/test_generation.py`（含 `list` 期间被抢代必然 412 回归测试）全量覆盖。
+- `tests/io/test_conditional.py`（CAS 与 409 MPU 重开用例）与 `tests/commit/test_generation.py`（含 `list` 期间被抢代必然 412 回归测试）全量覆盖。

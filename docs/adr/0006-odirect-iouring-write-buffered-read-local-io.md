@@ -39,4 +39,4 @@
 - 需要维护 native 与 Python 两套引擎的一致性测试；`ctest` 必须在支持 `O_DIRECT` 的真实文件系统（如 ext4/xfs）上指定 `TMPDIR` 跑，避免 `/tmp` 为 `tmpfs` 时掩盖对齐 Bug。
 
 ### 缓解措施 / 验证方式
-- `tests/cpp/local_file_test.cpp`（CI 在 ext4 工作目录下运行）、`tests/test_native.py`、`tests/test_local_write.py`、`tests/test_local_read.py` 锁定两套引擎语义与字节等价。
+- `tests/cpp/local_file_test.cpp`（CI 在 ext4 工作目录下运行）、`tests/io/test_native.py`、`tests/io/test_local_write.py`、`tests/io/test_local_read.py` 锁定两套引擎语义与字节等价。

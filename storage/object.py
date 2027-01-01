@@ -945,13 +945,13 @@ class S3Storage(StorageBackend):
                 Key=object_key,
                 Range=expected_range,
             )
+            body = response["Body"]
             content_range = response.get("ContentRange")
             if isinstance(content_range, str) and not content_range.startswith(expected_prefix):
                 raise StorageError(
                     f"{object_key}: unexpected ContentRange {content_range!r}, "
                     f"expected prefix {expected_prefix!r}"
                 )
-            body = response["Body"]
             payload = body.read()
         except ClientError as exc:
             raise _translate(exc, object_key) from exc

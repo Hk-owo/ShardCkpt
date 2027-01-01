@@ -187,8 +187,8 @@ def run(ctx: AuditContext) -> None:
         world_size = 4
         port = _free_port()
         mp_ctx = mp.get_context("spawn")
-        q = mp_ctx.Queue()
         with s3_stub.start() as server:
+            q = mp_ctx.Queue()
             procs = [
                 mp_ctx.Process(
                     target=_dtensor_worker,
@@ -196,17 +196,32 @@ def run(ctx: AuditContext) -> None:
                 )
                 for r in range(world_size)
             ]
-            for p in procs:
-                p.start()
-            for p in procs:
-                p.join(timeout=60.0)
-                assert p.exitcode == 0, f"DTensor worker pid={p.pid} 异常退出 code={p.exitcode}"
+            try:
+                for p in procs:
+                    p.start()
+                for p in procs:
+                    p.join(timeout=60.0)
+                    assert p.exitcode == 0, f"DTensor worker pid={p.pid} 异常退出 code={p.exitcode}"
 
-            status, payload = q.get(timeout=5.0)
-            assert status == "ok", f"DTensor 验证失败: {payload}"
-            return {
-                "detail": f"4-rank 2D DeviceMesh(dp=2,tp=2) 真 DTensor (Shard/Replicate × f32/f16/bf16) 恢复逐位一致 ({len(payload)} tensors)"
-            }
+                status, payload = q.get(timeout=5.0)
+                assert status == "ok", f"DTensor 验证失败: {payload}"
+                return {
+                    "detail": f"4-rank 2D DeviceMesh(dp=2,tp=2) 真 DTensor (Shard/Replicate × f32/f16/bf16) 恢复逐位一致 ({len(payload)} tensors)"
+                }
+
+            finally:
+                for p in procs:
+                    if p.is_alive():
+                        p.terminate()
+                for p in procs:
+                    if p.pid is not None:
+                        p.join(timeout=5)
+                        if p.is_alive():
+                            p.kill()
+                            p.join()
+                    p.close()
+                q.close()
+                q.join_thread()
 
     ctx.run_check(
         stage="S2",

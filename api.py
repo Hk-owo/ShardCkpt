@@ -347,13 +347,18 @@ def _plan_via_rank0(
     per_rank = {r: payloads[r][0] for r in range(world)}
     per_rank_blobs = {r: payloads[r][1] for r in range(world)}
 
-    assignments: list[SavePlan] | None = None
+    assignments: list[SavePlan | str] | None = None
     if collective.rank == 0:
         # 全局覆盖与副本标注在这里校验：单 rank 视角下查不出来，写盘前就能报错。
-        global_plan = plan_ranks(per_rank, blobs=per_rank_blobs, align=alignment)
-        assignments = [global_plan.plan_for(r) for r in range(world)]
+        try:
+            global_plan = plan_ranks(per_rank, blobs=per_rank_blobs, align=alignment)
+            assignments = [global_plan.plan_for(r) for r in range(world)]
+        except (PlanError, FormatError, ValueError, TypeError) as exc:
+            assignments = [str(exc)] * world
 
     plan = collective.scatter_objects(assignments)
+    if isinstance(plan, str):
+        raise PlanError(plan)
     _check_assignment(plan, rank=rank, tensors=tensors, blob_names=blob_names)
     return plan
 
@@ -427,16 +432,15 @@ def persist_snapshot(
         else reuses_after > reuses_before
     )
 
-    scoped_root = local_run_root(root, run_id)
-
-    # P0-14：禁止原地覆盖已提交的本地 step，防止保存失败时连同既有有效版本一起销毁
-    if (scoped_root / f"step_{step}" / "COMMIT").is_file():
-        snapshot.fail(f"step_{step}: local version already committed")
-        raise FormatError(
-            f"step_{step}: 本地版本已提交，拒绝原地覆盖（请使用新的 step 或新的 run_id）"
-        )
-
+    may_cleanup = False
     try:
+        scoped_root = local_run_root(root, run_id)
+        marker = scoped_root / f"step_{step}" / "COMMIT"
+        if marker.is_file():
+            raise FormatError(
+                f"step_{step}: 本地版本已提交，拒绝原地覆盖（请使用新的 step 或新的 run_id）"
+            )
+        may_cleanup = True
         # P0-09：同一 FQN 在单 rank 计划中若出现多个写项，Mapping[str, Tensor] 无法区分数据源
         seen_fqns: set[str] = set()
         for item in plan.items:
@@ -481,10 +485,11 @@ def persist_snapshot(
         )
     except BaseException as exc:
         snapshot.fail(f"{type(exc).__name__}: {exc}")
-        if snapshot.state is SnapshotState.ABORTED:
+        if may_cleanup and snapshot.state is SnapshotState.ABORTED:
             try:
-                delete_local_version(scoped_root, step)
-                snapshot.mark_cleaned()
+                if not marker.is_file():
+                    delete_local_version(scoped_root, step)
+                    snapshot.mark_cleaned()
             except Exception:  # pragma: no cover - 清理失败不掩盖原始异常
                 pass
         raise

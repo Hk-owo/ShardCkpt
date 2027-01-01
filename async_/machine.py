@@ -173,12 +173,15 @@ class GateBlock(enum.IntEnum):
 
     NONE = 0
     NO_FREE_BLOCK = 1
-    INFLIGHT = 2
+    OVERSIZED = 2
+    INFLIGHT = 3
 
     def describe(self, *, max_inflight: int) -> str:
         """不依赖本地状态的通用描述（跨 rank 报原因时用）。"""
         if self is GateBlock.INFLIGHT:
             return f"在途代数已达上限 {max_inflight}，上一代还没归还 buffer"
+        if self is GateBlock.OVERSIZED:
+            return "请求超过 buffer 池上限"
         if self is GateBlock.NO_FREE_BLOCK:
             return "池里没有可用块"
         return "门闸通过"
@@ -348,17 +351,13 @@ class SnapshotManager:
     def trigger(
         self, step: int, nbytes: int = 0, *, extra_reduce: Sequence[int] = ()
     ) -> Trigger:
-        # P0-10：请求超过池理论上限时立刻报错，避免门闸误放行后永久阻塞
-        pool_max = getattr(self._pool, "max_bytes", None)
-        if pool_max is not None and nbytes > pool_max:
-            raise SnapshotError(
-                f"step {step}: 请求 {nbytes} 字节超过 buffer 池上限 max_bytes={pool_max}"
-            )
         if self._collective is None:
             self._consume_pending_clear()
         block, reported_by, reduced_extra = self._resolve_block(
             extra_reduce, nbytes=nbytes
         )
+        if block is GateBlock.OVERSIZED:
+            raise SnapshotError(f"step {step}: rank {reported_by} 请求超过 buffer 池上限")
         decision = decide(
             block, streak=self.skipped_streak, force_after_skips=self.force_after_skips
         )
@@ -427,6 +426,14 @@ class SnapshotManager:
     def _local_block(self, *, nbytes: int = 0) -> GateBlock:
         if len(self._active) >= self.max_inflight:
             return GateBlock.INFLIGHT
+        can_satisfy = getattr(self._pool, "can_ever_satisfy", None)
+        if callable(can_satisfy):
+            if not can_satisfy(nbytes):
+                return GateBlock.OVERSIZED
+        else:
+            pool_max = getattr(self._pool, "max_bytes", None)
+            if pool_max is not None and nbytes > pool_max:
+                return GateBlock.OVERSIZED
         try:
             has_space = self._pool.has_free(nbytes)  # type: ignore[call-arg]
         except TypeError:

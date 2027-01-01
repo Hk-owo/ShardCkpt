@@ -167,6 +167,14 @@ class PinnedBufferPool(BufferPool):
     def closed(self) -> bool:
         return self._closed
 
+    def can_ever_satisfy(self, nbytes: int) -> bool:
+        """按池的取整分配容量判定：即使全部空闲，该请求是否可能被满足。"""
+        if nbytes < 0:
+            raise ValueError(f"nbytes must be >= 0, got {nbytes}")
+        if self.max_bytes is None:
+            return True
+        return self._chunk_capacity(nbytes) <= self.max_bytes
+
     def has_free(self, nbytes: int = 0) -> bool:
         """门闸判定：存在容量 >= ``nbytes`` 的空闲块，或池还能扩容出该块（P0-10）。"""
         with self._cond:

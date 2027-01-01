@@ -42,4 +42,4 @@
 - 两种 CRC 多项式不同（Castagnoli vs IEEE），文档与代码中必须明确区分，严禁混用。
 
 ### 缓解措施 / 验证方式
-- `tests/test_checksum.py`、`tests/test_crc_chunks.py`、`tests/test_crc_io.py`、`tests/test_recovery_stage1.py`、`tests/sim/test_fault.py` 验证单字节篡改拦截、扩读合并与 `unverified_bytes` 统计准确性。
+- `tests/io/test_checksum.py`、`tests/io/test_crc_chunks.py`、`tests/io/test_crc_io.py`、`tests/recovery/test_download_integrity.py`、`tests/sim/test_fault.py` 验证单字节篡改拦截、扩读合并与 `unverified_bytes` 统计准确性。

@@ -92,6 +92,9 @@ def main(argv: list[str] | None = None) -> int:
         selected = list(STAGE_REGISTRY.keys())
     else:
         selected = [s.strip().upper() for s in args.stages.split(",") if s.strip()]
+        if not selected:
+            console.print("[bold red]--stages 至少需要一个阶段[/]")
+            return 2
         unknown = [s for s in selected if s not in STAGE_REGISTRY]
         if unknown:
             console.print(f"[bold red]未知阶段: {unknown}，可选: {list(STAGE_REGISTRY)}[/]")
@@ -111,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     ctx = AuditContext(
         seed=args.seed,
         profile=args.profile,
+        stages=tuple(selected),
         work_dir=work_dir,
         console=console,
         keep_artifacts=args.keep_workdir,

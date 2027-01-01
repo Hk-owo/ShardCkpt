@@ -43,4 +43,4 @@
 - Linux 专属特性（`memfd_create`、`SCM_RIGHTS`、`PR_SET_PDEATHSIG`），非 Linux 平台仅可使用同步路径。
 
 ### 缓解措施 / 验证方式
-- `tests/test_shm_probe.py`（M0）、`tests/test_save_async_local.py`（M1，含与 `save_local` 逐字节一致校验）、`tests/test_save_async_faults.py`（M2，含 `SIGSTOP`/熔断/无孤儿进程）、`tests/test_save_async_comm_m3.py`（M3，含四类并发竞态与保护集）全量验证。
+- `tests/async_save/test_shm_probe.py`（M0）、`tests/async_save/test_save_async_local.py`（M1，含与 `save_local` 逐字节一致校验）、`tests/async_save/test_save_async_faults.py`（M2，含 `SIGSTOP`/熔断/无孤儿进程）、`tests/async_save/test_communication.py`（M3，含四类并发竞态与保护集）全量验证。

@@ -7,6 +7,7 @@ import os
 import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -143,9 +144,16 @@ def run(ctx: AuditContext) -> None:
                     target=_sigkill_before_commit_worker,
                     args=(1, tp, str(case_dir / "r1"), 3, ctx.seed),
                 )
-                p.start()
-                p.join(timeout=15.0)
-                assert p.exitcode == -signal.SIGKILL, f"预期 SIGKILL(-9)，实际 {p.exitcode}"
+                try:
+                    p.start()
+                    p.join(timeout=15.0)
+                    assert p.exitcode == -signal.SIGKILL, f"预期 SIGKILL(-9)，实际 {p.exitcode}"
+                finally:
+                    if p.is_alive():
+                        p.kill()
+                    if p.pid is not None:
+                        p.join()
+                    p.close()
                 assert not (case_dir / "r1" / "step_3" / "COMMIT").exists()
 
                 still_s2 = ckpt.load_object(storage, step=None, device="cpu", promote_tails=True)
@@ -186,71 +194,77 @@ def run(ctx: AuditContext) -> None:
                 access_key_id="k",
                 secret_access_key="s",
             )
-            savers = [
-                ckpt.AsyncSaver(
-                    SaverConfig(
-                        local_root=case_dir / f"r{r}",
-                        remote_config=s3_cfg,
-                        run_id=run_id,
-                        rank=r,
-                        ranks=(0, 1),
-                        max_inflight=2,
-                        keep_versions=keep_versions,
-                        keep_local=keep_local,
-                        shutdown_timeout=25.0,
-                    ),
-                    comm=comm.client(r, role=ROLE_TRAINER),
-                    world_size=tp,
-                )
-                for r in range(tp)
-            ]
+            max_inflight = 2
+            with ExitStack() as cleanup:
+                savers = []
+                for r in range(tp):
+                    saver = ckpt.AsyncSaver(
+                        SaverConfig(
+                            local_root=case_dir / f"r{r}",
+                            remote_config=s3_cfg,
+                            run_id=run_id,
+                            rank=r,
+                            ranks=(0, 1),
+                            max_inflight=max_inflight,
+                            keep_versions=keep_versions,
+                            keep_local=keep_local,
+                            shutdown_timeout=25.0,
+                        ),
+                        comm=comm.client(r, role=ROLE_TRAINER),
+                        world_size=tp,
+                    )
+                    cleanup.callback(saver.close, timeout=25.0)
+                    savers.append(saver)
 
-            step_states: list[tuple[int, np.ndarray, np.ndarray]] = []
-            for step in range(1, total_steps + 1):
-                w = (base_w + step * 0.01).astype(np.float32)
-                b = (base_b + step * 0.01).astype(np.float32)
-                step_states.append((step, w, b))
-            last_w, last_b = step_states[-1][1], step_states[-1][2]
+                step_states: list[tuple[int, np.ndarray, np.ndarray]] = []
+                for step in range(1, total_steps + 1):
+                    w = (base_w + step * 0.01).astype(np.float32)
+                    b = (base_b + step * 0.01).astype(np.float32)
+                    step_states.append((step, w, b))
+                last_w, last_b = step_states[-1][1], step_states[-1][2]
 
-            def _run_rank(r: int) -> None:
-                saver = savers[r]
-                try:
-                    handles = []
-                    for step, w, b in step_states:
-                        reg_w = split(w.shape, 1, r, tp)
-                        piece_w = np.ascontiguousarray(w[reg_w.slices])
-                        srcs = [
-                            ShardSource(fqn="w", global_shape=w.shape, dtype="f32", region=reg_w),
-                            ShardSource(
-                                fqn="b",
-                                global_shape=b.shape,
-                                dtype="f32",
-                                region=split(b.shape, 0, 0, 1),
-                                replica_index=r,
-                                n_replicas=tp,
-                            ),
-                        ]
-                        h = saver.save(
-                            {
-                                "w": _to_cpu_tensor("w", piece_w),
-                                "b": _to_cpu_tensor("b", b),
-                            },
-                            step=step,
-                            sources=srcs,
-                            blobs={f"rng/rank_{r}": f"s{step}-r{r}".encode()},
-                            layout={"tp": tp},
-                            planner="gathered",
-                        )
-                        handles.append(h)
-                    for h in handles:
-                        res = h.wait(timeout=20.0)
-                        assert res is not None
-                finally:
-                    saver.close(timeout=25.0)
+                def _run_rank(r: int) -> None:
+                    saver = savers[r]
+                    try:
+                        handles = []
+                        for step, w, b in step_states:
+                            if len(handles) == max_inflight:
+                                result = handles.pop(0).wait(timeout=20.0)
+                                assert result is not None
+                            reg_w = split(w.shape, 1, r, tp)
+                            piece_w = np.ascontiguousarray(w[reg_w.slices])
+                            srcs = [
+                                ShardSource(fqn="w", global_shape=w.shape, dtype="f32", region=reg_w),
+                                ShardSource(
+                                    fqn="b",
+                                    global_shape=b.shape,
+                                    dtype="f32",
+                                    region=split(b.shape, 0, 0, 1),
+                                    replica_index=r,
+                                    n_replicas=tp,
+                                ),
+                            ]
+                            h = saver.save(
+                                {
+                                    "w": _to_cpu_tensor("w", piece_w),
+                                    "b": _to_cpu_tensor("b", b),
+                                },
+                                step=step,
+                                sources=srcs,
+                                blobs={f"rng/rank_{r}": f"s{step}-r{r}".encode()},
+                                layout={"tp": tp},
+                                planner="gathered",
+                            )
+                            handles.append(h)
+                        for h in handles:
+                            res = h.wait(timeout=20.0)
+                            assert res is not None
+                    finally:
+                        saver.close(timeout=25.0)
 
-            with ThreadPoolExecutor(max_workers=tp) as pool:
-                for fut in [pool.submit(_run_rank, r) for r in range(tp)]:
-                    fut.result(timeout=90.0)
+                with ThreadPoolExecutor(max_workers=tp) as pool:
+                    for fut in [pool.submit(_run_rank, r) for r in range(tp)]:
+                        fut.result(timeout=90.0)
 
             # 显式跑一轮本地 GC 确认有界保留生效
             storage = S3Storage(s3_cfg)

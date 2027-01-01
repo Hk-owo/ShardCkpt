@@ -92,6 +92,7 @@ class AuditContext:
     console: Console
     results: list[CheckResult] = field(default_factory=list)
     keep_artifacts: bool = False
+    stages: tuple[str, ...] = ("ALL",)
 
     def stage_dir(self, stage_id: str) -> Path:
         path = self.work_dir / stage_id
@@ -154,7 +155,12 @@ class AuditContext:
                 raise
             dt = time.perf_counter() - t0
             tb = traceback.format_exc()
-            bundle = self._bundle_failure(stage, safe_name, case_dir, exc, tb)
+            try:
+                bundle = self._bundle_failure(stage, safe_name, case_dir, exc, tb)
+                note = f"现场已保存: {bundle}"
+            except OSError as bundle_error:
+                bundle = None
+                note = f"现场打包失败: {bundle_error}"
             res = CheckResult(
                 stage=stage,
                 name=name,
@@ -164,11 +170,11 @@ class AuditContext:
                 detail=f"{type(exc).__name__}: {exc}",
                 error=f"{type(exc).__name__}: {exc}",
                 traceback_text=tb,
-                artifact_dir=str(bundle),
+                artifact_dir=str(bundle) if bundle else None,
             )
             self.console.print(
                 f"  [bold red]FAIL[/] [{stage}] {name} [dim]({dt:.2f}s)[/] "
-                f"{type(exc).__name__}: {exc}\n    [dim]现场已保存: {bundle}[/]"
+                f"{type(exc).__name__}: {exc}\n    [dim]{note}[/]"
             )
         self.results.append(res)
         return res
@@ -189,6 +195,7 @@ class AuditContext:
                 {
                     "seed": self.seed,
                     "profile": self.profile,
+                    "stages": self.stages,
                     "stage": stage,
                     "name": safe_name,
                     "error": f"{type(exc).__name__}: {exc}",
@@ -255,7 +262,7 @@ def render_summary(ctx: AuditContext, total_seconds: float, json_out: Path | Non
             f"[bold {status_color}]总计 {len(ctx.results)} 项: "
             f"{passed} PASS, {failed} FAIL, {skipped} SKIP | 总耗时 {total_seconds:.2f}s[/]\n"
             f"复现命令: [dim].venv-audit/bin/python audit/verify_e2e.py "
-            f"--profile {ctx.profile} --seed {ctx.seed}[/]",
+            f"--profile {ctx.profile} --seed {ctx.seed} --stages {','.join(ctx.stages)}[/]",
             border_style=status_color,
         )
     )
@@ -266,6 +273,7 @@ def render_summary(ctx: AuditContext, total_seconds: float, json_out: Path | Non
             "timestamp": datetime.now(UTC).isoformat(),
             "seed": ctx.seed,
             "profile": ctx.profile,
+            "stages": ctx.stages,
             "total_seconds": round(total_seconds, 3),
             "summary": {
                 "total": len(ctx.results),

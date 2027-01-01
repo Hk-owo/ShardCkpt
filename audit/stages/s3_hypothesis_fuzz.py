@@ -9,18 +9,28 @@ from typing import Any
 
 import numpy as np
 import s3_stub
-from hypothesis import HealthCheck, Phase, given, settings
+from hypothesis import HealthCheck, Phase, given, seed, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
 
 import api as ckpt
 from async_ import Tensor, get_backend
 from audit.framework import AuditContext
+from commit.gc import REMOTE
 from commit.generation import FencedError, Generation, next_run_id
+from core import FormatError
 from core.metadata import Device, numpy_dtype
 from core.region import split
 from planner.save_plan import ShardSource
 from storage.object import S3Config, S3Storage
+
+
+def _export_metadata(server: s3_stub.StubS3Server, base: Path) -> None:
+    for key, payload in s3_stub.iter_objects(server):
+        if Path(key).name in {"STATUS", "COMMIT", ".metadata"}:
+            target = base / "remote" / key.lstrip("/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
 
 
 def _to_cpu_tensor(name: str, arr: np.ndarray, dtype_str: str) -> Tensor:
@@ -50,12 +60,13 @@ def run(ctx: AuditContext) -> None:
         run_count = 0
 
         with s3_stub.start() as srv:
+            @seed(ctx.seed)
             @settings(
                 max_examples=max_examples_plan,
                 deadline=None,
+                database=None,
                 suppress_health_check=[HealthCheck.too_slow],
-                derandomize=False,
-                phases=[Phase.explicit, Phase.reuse, Phase.generate, Phase.shrink],
+                phases=[Phase.explicit, Phase.generate, Phase.shrink],
             )
             @given(
                 d0=st.integers(min_value=5, max_value=37),
@@ -90,76 +101,74 @@ def run(ctx: AuditContext) -> None:
                 global_arr = np.ascontiguousarray(global_arr)
                 rep_arr = rng.integers(0, 100, size=(d0,), dtype=np.int64)
 
-                with tempfile.TemporaryDirectory(dir=case_dir) as td:
-                    base = Path(td)
-                    storage = S3Storage(
-                        S3Config(
-                            bucket="ckpt",
-                            prefix=f"fuzz_{run_count}",
-                            endpoint_url=srv.endpoint_url,
-                            access_key_id="k",
-                            secret_access_key="s",
-                        )
+                base = Path(tempfile.mkdtemp(dir=case_dir))
+                storage = S3Storage(
+                    S3Config(
+                        bucket="ckpt",
+                        prefix=f"fuzz_{run_count}",
+                        endpoint_url=srv.endpoint_url,
+                        access_key_id="k",
+                        secret_access_key="s",
                     )
-                    try:
-                        ranks = list(range(src_tp))
-                        gen = ckpt.begin_upload(storage, step=1, ranks=ranks)
-                        for r in ranks:
-                            reg = split(global_arr.shape, shard_dim, r, src_tp)
-                            piece = np.ascontiguousarray(global_arr[reg.slices])
-                            sources = [
-                                ShardSource(
-                                    fqn="w",
-                                    global_shape=global_arr.shape,
-                                    dtype=dtype_str,
-                                    region=reg,
-                                ),
-                                ShardSource(
-                                    fqn="b",
-                                    global_shape=rep_arr.shape,
-                                    dtype="i64",
-                                    region=split(rep_arr.shape, 0, 0, 1),
-                                    replica_index=r,
-                                    n_replicas=src_tp,
-                                ),
-                            ]
-                            tensors = {
-                                "w": _to_cpu_tensor("w", piece, dtype_str),
-                                "b": _to_cpu_tensor("b", rep_arr, "i64"),
-                            }
-                            r_root = base / f"r{r}"
-                            ckpt.save_local(
-                                tensors, r_root, step=1, sources=sources, rank=r, layout={"tp": src_tp}
-                            )
-                            ckpt.upload_local(r_root, storage, step=1, rank=r, generation=gen)
-
-                        ckpt.finalize_upload(
-                            storage, step=1, ranks=ranks, generation=gen, layout={"tp": src_tp}
+                )
+                try:
+                    ranks = list(range(src_tp))
+                    gen = ckpt.begin_upload(storage, step=1, ranks=ranks)
+                    for r in ranks:
+                        reg = split(global_arr.shape, shard_dim, r, src_tp)
+                        piece = np.ascontiguousarray(global_arr[reg.slices])
+                        sources = [
+                            ShardSource(
+                                fqn="w",
+                                global_shape=global_arr.shape,
+                                dtype=dtype_str,
+                                region=reg,
+                            ),
+                            ShardSource(
+                                fqn="b",
+                                global_shape=rep_arr.shape,
+                                dtype="i64",
+                                region=split(rep_arr.shape, 0, 0, 1),
+                                replica_index=r,
+                                n_replicas=src_tp,
+                            ),
+                        ]
+                        tensors = {
+                            "w": _to_cpu_tensor("w", piece, dtype_str),
+                            "b": _to_cpu_tensor("b", rep_arr, "i64"),
+                        }
+                        r_root = base / f"r{r}"
+                        ckpt.save_local(
+                            tensors, r_root, step=1, sources=sources, rank=r, layout={"tp": src_tp}
                         )
-
-                        # 用随机 dst_tp 重切分读出并拼回，与 global_arr 逐字节比对
-                        pieces: list[np.ndarray] = []
-                        for dr in range(dst_tp):
-                            got = ckpt.load_object(
-                                storage,
-                                step=1,
-                                device="cpu",
-                                tp=dst_tp,
-                                tp_rank=dr,
-                                shard_dims={"w": shard_dim},
-                            )
-                            pieces.append(got.tensors["w"].numpy())
-                            assert got.tensors["b"].numpy().tobytes() == rep_arr.tobytes()
-
-                        rebuilt = np.concatenate(pieces, axis=shard_dim)
-                        assert rebuilt.tobytes() == global_arr.tobytes(), (
-                            f"Resharding 字节不匹配: shape={(d0, d1)} {dtype_str} "
-                            f"dim={shard_dim} tp {src_tp}->{dst_tp}"
+                        ckpt.upload_local(r_root, storage, step=1, rank=r, generation=gen)
+                    ckpt.finalize_upload(
+                        storage, step=1, ranks=ranks, generation=gen, layout={"tp": src_tp}
+                    )
+                    # 用随机 dst_tp 重切分读出并拼回，与 global_arr 逐字节比对
+                    pieces: list[np.ndarray] = []
+                    for dr in range(dst_tp):
+                        got = ckpt.load_object(
+                            storage,
+                            step=1,
+                            device="cpu",
+                            tp=dst_tp,
+                            tp_rank=dr,
+                            shard_dims={"w": shard_dim},
                         )
-                    finally:
-                        storage.close()
-
-            _prop()
+                        pieces.append(got.tensors["w"].numpy())
+                        assert got.tensors["b"].numpy().tobytes() == rep_arr.tobytes()
+                    rebuilt = np.concatenate(pieces, axis=shard_dim)
+                    assert rebuilt.tobytes() == global_arr.tobytes(), (
+                        f"Resharding 字节不匹配: shape={(d0, d1)} {dtype_str} "
+                        f"dim={shard_dim} tp {src_tp}->{dst_tp}"
+                    )
+                finally:
+                    storage.close()
+            try:
+                _prop()
+            finally:
+                _export_metadata(srv, case_dir)
         return {"detail": f"Hypothesis 完成 {run_count} 组随机维度/dtype/TP 重切分全链路属性校验"}
 
     ctx.run_check(
@@ -174,13 +183,13 @@ def run(ctx: AuditContext) -> None:
         keep_local = 1
         ranks = (0, 1)
 
+        @seed(ctx.seed)
         class CkptProtocolStateMachine(RuleBasedStateMachine):
             """同时模糊测试：单点 STATUS CAS、落后写者 fence、无租约 GC、有界保留与 run_id 隔离。"""
 
             def __init__(self) -> None:
                 super().__init__()
-                self._td = tempfile.TemporaryDirectory(dir=case_dir)
-                self.base = Path(self._td.name)
+                self.base = Path(tempfile.mkdtemp(dir=case_dir))
                 self._srv_ctx = s3_stub.start()
                 self.srv = self._srv_ctx.__enter__()
                 self.storage = S3Storage(
@@ -203,9 +212,11 @@ def run(ctx: AuditContext) -> None:
                 self.next_val = 1
 
             def teardown(self) -> None:
-                self.storage.close()
-                self._srv_ctx.__exit__(None, None, None)
-                self._td.cleanup()
+                try:
+                    _export_metadata(self.srv, self.base)
+                finally:
+                    self.storage.close()
+                    self._srv_ctx.__exit__(None, None, None)
 
             def _local_root(self, run_id: str, rank: int) -> Path:
                 return self.base / f"rank_{rank}"
@@ -255,7 +266,7 @@ def run(ctx: AuditContext) -> None:
                     return
 
                 active_gen = self.latest_active.get((run_id, step))
-                is_stale = active_gen is not None and gen.seq < active_gen.seq
+                is_stale = active_gen != gen
                 if is_stale:
                     try:
                         ckpt.upload_local(
@@ -269,7 +280,7 @@ def run(ctx: AuditContext) -> None:
                     except FencedError:
                         return
                     raise AssertionError(
-                        f"落后代际未被 fence! run={run_id} step={step} gen={gen.id} active={active_gen.id}"
+                        f"落后代际未被 fence! run={run_id} step={step} gen={gen.id} active={active_gen}"
                     )
                 else:
                     # 只有最新代际的本地目录才匹配本次尝试的 val
@@ -290,9 +301,16 @@ def run(ctx: AuditContext) -> None:
                 pos = idx % len(self.attempts)
                 run_id, step, gen, val, uploaded = self.attempts[pos]
                 active_gen = self.latest_active.get((run_id, step))
-                is_stale = active_gen is not None and gen.seq < active_gen.seq
+                committed = self.oracle_committed[run_id].get(step)
+                if committed == (gen.id, val):
+                    result = ckpt.finalize_upload(
+                        self.storage, step=step, ranks=list(ranks),
+                        generation=gen, keep=keep_remote, run_id=run_id,
+                    )
+                    assert result.generation == gen.id
+                    return
 
-                if is_stale:
+                if active_gen != gen:
                     try:
                         ckpt.finalize_upload(
                             self.storage,
@@ -302,9 +320,9 @@ def run(ctx: AuditContext) -> None:
                             keep=keep_remote,
                             run_id=run_id,
                         )
-                    except (FencedError, Exception):
+                    except FencedError:
                         return
-                    raise AssertionError(f"旧代际 finalize 未被拒绝: {gen.id} < {active_gen.id}")
+                    raise AssertionError(f"失效代际 finalize 未被拒绝: {gen.id}, active={active_gen}")
 
                 if uploaded != set(ranks):
                     # 未齐备必报错
@@ -317,7 +335,7 @@ def run(ctx: AuditContext) -> None:
                             keep=keep_remote,
                             run_id=run_id,
                         )
-                    except Exception:
+                    except FormatError:
                         return
                     raise AssertionError(f"未齐备分片竟 finalize 成功: uploaded={uploaded}")
 
@@ -336,10 +354,18 @@ def run(ctx: AuditContext) -> None:
                 while len(steps_sorted) > keep_remote:
                     oldest = steps_sorted.pop(0)
                     self.oracle_committed[run_id].pop(oldest, None)
+                    self._invalidate_step(run_id, oldest)
+
+            def _invalidate_step(self, run_id: str, step: int) -> None:
+                self.latest_active.pop((run_id, step), None)
+                # 保留历史尝试供后续规则验证 fence，已回收的分片不再可用。
+                for rid, old_step, _, _, old_uploads in self.attempts:
+                    if (rid, old_step) == (run_id, step):
+                        old_uploads.clear()
 
             @rule(rank=st.sampled_from([0, 1]))
             def run_gc_local(self, rank: int) -> None:
-                ckpt.gc_local(
+                report = ckpt.gc_local(
                     self._local_root(self.current_run, rank),
                     self.storage,
                     rank=rank,
@@ -347,6 +373,9 @@ def run(ctx: AuditContext) -> None:
                     keep_local=keep_local,
                     run_id=self.current_run,
                 )
+                for deleted in report.deleted:
+                    if deleted.location == REMOTE and deleted.generation is None:
+                        self._invalidate_step(self.current_run, deleted.step)
 
             @rule()
             def switch_new_run_id(self) -> None:
@@ -381,6 +410,7 @@ def run(ctx: AuditContext) -> None:
                 max_examples=max_examples_fsm,
                 stateful_step_count=stateful_steps,
                 deadline=None,
+                database=None,
                 suppress_health_check=[HealthCheck.too_slow],
             ),
         )

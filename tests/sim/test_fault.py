@@ -28,6 +28,8 @@ from core.index import META_FILE
 from storage.local import LocalStorage
 from storage.local_load import load_local
 
+pytestmark = pytest.mark.sim
+
 DEVICE = "cuda:0"
 
 
@@ -62,51 +64,6 @@ def saved(state, tmp_path) -> tuple[Path, sim.TrainingState]:
 # --- 写到一半崩溃 ----------------------------------------------------------
 
 
-def test_crash_before_commit_leaves_version_invisible(saved) -> None:
-    """数据与索引都写完了、COMMIT 没写，进程被 SIGKILL：这一版对恢复端不存在。"""
-    root, committed = saved
-    crashed = committed.step_once()
-
-    job = {
-        "root": str(root),
-        "step": 2,
-        "rank": 0,
-        "tp": 1,
-        "dims": {},
-        "values": crashed.values,
-        "dtypes": crashed.dtypes,
-        "blobs": {"rng/rank_0": b"C" * 16},
-        "device": DEVICE,
-    }
-    context = multiprocessing.get_context("spawn")
-    process = context.Process(target=sim.save_rank_then_die, args=(job,))
-    process.start()
-    process.join(timeout=120)
-    assert process.exitcode == -signal.SIGKILL, "子进程必须在写 COMMIT 之前被杀死"
-
-    # 半成品确实落在了盘上：数据文件 + 索引都在，只缺提交点
-    partial = version_dir(root, 2)
-    assert (partial / META_FILE).is_file()
-    assert (partial / "__0_0.distcp").is_file()
-    assert not (partial / COMMIT_FILE).exists()
-
-    # 恢复端完全看不到这一版
-    storage = LocalStorage(root)
-    assert latest_step(storage) == 1
-    with pytest.raises(FormatError, match="COMMIT missing"):
-        load_local(root, step=2, device=DEVICE)
-
-    # 读最新版本仍然拿到完整的旧版本，而不是半份新数据
-    report = load_local(root, device=DEVICE)
-    assert report.step == 1
-    sim.assert_state_matches(
-        {name: tensor.numpy() for name, tensor in report.tensors.items()}, committed
-    )
-
-
-# --- 重存同一个 step：本地层没有代际隔离 ------------------------------------
-
-
 def spawn_dying_save(
     root: Path, state: sim.TrainingState, step: int, before: str
 ) -> multiprocessing.process.BaseProcess:
@@ -128,15 +85,51 @@ def spawn_dying_save(
     return process
 
 
+@pytest.mark.parametrize("before", ["metadata", "commit"])
+def test_crash_before_commit_leaves_version_invisible(saved, before) -> None:
+    """数据已写完，进程在索引或提交点落盘前被 SIGKILL。"""
+    root, committed = saved
+    process = spawn_dying_save(root, committed.step_once(), step=2, before=before)
+    process.join(timeout=120)
+    assert process.exitcode == -signal.SIGKILL, "子进程必须在写 COMMIT 之前被杀死"
+
+    partial = version_dir(root, 2)
+    assert (partial / META_FILE).is_file() == (before == "commit")
+    assert (partial / "__0_0.distcp").is_file()
+    assert not (partial / COMMIT_FILE).exists()
+
+    # 恢复端完全看不到这一版
+    storage = LocalStorage(root)
+    assert latest_step(storage) == 1
+    with pytest.raises(FormatError, match="COMMIT missing"):
+        load_local(root, step=2, device=DEVICE)
+
+    # 读最新版本仍然拿到完整的旧版本，而不是半份新数据
+    report = load_local(root, device=DEVICE)
+    assert report.step == 1
+    sim.assert_state_matches(
+        {name: tensor.numpy() for name, tensor in report.tensors.items()}, committed
+    )
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+@pytest.mark.parametrize("metadata_full", [False, True], ids=["normal", "metadata-disk-full"])
 def test_resaving_a_committed_step_is_rejected_and_preserves_old_version(
-    saved: tuple[Path, sim.TrainingState],
+    saved: tuple[Path, sim.TrainingState], metadata_full: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """P0-14：重存已提交的本地 step 必须直接拒绝，既有的有效版本原样保留可读。"""
+    """重存必须在写元数据前失败，已提交的全部文件仍可按 step 或最新版本读回。"""
     root, committed = saved
+    assert latest_step(LocalStorage(root)) == 1
+
+    if metadata_full:
+        def out_of_space(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(ckpt, "write_metadata", out_of_space)
+
     version = version_dir(root, 1)
     before_digests = {
         name: digest(version / name) for name in (META_FILE, "__0_0.distcp", COMMIT_FILE)
@@ -148,30 +141,10 @@ def test_resaving_a_committed_step_is_rejected_and_preserves_old_version(
     for name, expected in before_digests.items():
         assert digest(version / name) == expected
 
-    report = load_local(root, step=1, device=DEVICE)
+    assert version.exists()
+    assert latest_step(LocalStorage(root)) == 1
+    report = load_local(root, step=None if metadata_full else 1, device=DEVICE)
     assert report.step == 1
-    sim.assert_state_matches(
-        {name: tensor.numpy() for name, tensor in report.tensors.items()}, committed
-    )
-
-
-def test_failed_resave_never_deletes_the_previously_committed_version(
-    saved: tuple[Path, sim.TrainingState], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """P0-14：即使写入路径注入故障，重存已提交 step 也在触盘前被拒绝，旧版本毫发无损。"""
-    root, committed = saved
-    assert latest_step(LocalStorage(root)) == 1
-
-    def out_of_space(*args: object, **kwargs: object) -> None:
-        raise OSError(28, "No space left on device (模拟磁盘满)")
-
-    monkeypatch.setattr(ckpt, "write_metadata", out_of_space)
-    with pytest.raises(FormatError, match="本地版本已提交"):
-        save_step(committed.step_once(), root, 1)
-
-    assert version_dir(root, 1).exists()
-    assert latest_step(LocalStorage(root)) == 1
-    report = load_local(root, device=DEVICE)
     sim.assert_state_matches(
         {name: tensor.numpy() for name, tensor in report.tensors.items()}, committed
     )
@@ -264,7 +237,7 @@ def test_write_failure_leaves_no_newer_commit(saved) -> None:
     )
 
 
-# --- 设计边界：本地层不校验字节 --------------------------------------------
+# --- 本地层默认校验字节 --------------------------------------------
 
 
 def test_local_corruption_detected_by_default(saved) -> None:

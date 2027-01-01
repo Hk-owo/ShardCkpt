@@ -440,6 +440,8 @@ native.read_file_ranges("step_12000/__3_0.distcp", [(0, 4096, 0), (16384, 4096, 
 
 ### 运行测试
 
+按模块选跑、共享夹具和上游用例来源见[测试指南](tests/README.md)。
+
 ```bash
 # 1. Python 全套单元测试 + 仿真 + e2e 剧本（未构建 ckpt_native 时 C++ 绑定用例自动 skip）
 .venv/bin/python -m pytest

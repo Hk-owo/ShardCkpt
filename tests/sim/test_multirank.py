@@ -23,6 +23,8 @@ from planner.save_plan import default_writer
 from storage.local import LocalStorage
 from storage.local_load import load_local
 
+pytestmark = pytest.mark.sim
+
 DEVICE = "cuda:0"
 STEP = 1
 

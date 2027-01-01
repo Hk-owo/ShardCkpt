@@ -194,7 +194,8 @@ class FaultProxyServer:
             resp_headers = {
                 k: v
                 for k, v in resp.headers.items()
-                if k.lower() not in ("transfer-encoding", "content-length", "connection")
+                if k.lower() not in ("transfer-encoding", "connection")
+                and (method == "HEAD" or k.lower() != "content-length")
             }
 
             injected: str | None = None

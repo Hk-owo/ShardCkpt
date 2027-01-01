@@ -131,7 +131,7 @@ from storage.base import (
     run_scope,
     validate_run_id,
 )
-from storage.checksum import crc32c_hex
+from storage.checksum import crc32c_hex, stream_crc32c_hex
 from storage.local import LocalStorage
 from storage.local_load import LoadReport, load_local
 from storage.recover import recover_version, verify_blob_crc32c
@@ -406,6 +406,9 @@ def _as_conditional(storage: StorageBackend, *, what: str) -> ConditionalBackend
     return storage  # type: ignore[return-value]
 
 
+_RETRY_CHUNK = 4 << 20
+
+
 def _reuse_uploaded_object(
     storage: ConditionalBackend,
     object_name: str,
@@ -433,8 +436,10 @@ def _reuse_uploaded_object(
             )
     elif expected_crc32c is not None:
         # 对数据文件逐字节/CRC 核验，确保等长不同内容不会被误判为同一份数据
-        existing_data = storage.read(object_name)
-        actual_crc = crc32c_hex(existing_data)
+        actual_crc = stream_crc32c_hex(
+            storage.read_range(object_name, offset, min(_RETRY_CHUNK, expected_size - offset))
+            for offset in range(0, expected_size, _RETRY_CHUNK)
+        )
         if actual_crc != expected_crc32c:
             raise FormatError(
                 f"{object_name}: 同代已存在数据对象 CRC-32C={actual_crc} 与本地 "
@@ -538,7 +543,8 @@ def upload_rank(
         expected = source.stat().st_size
         outcome = conditional.write_file(object_name, source, if_none_match=True)
         if not outcome.written:
-            local_data_crc = crc32c_hex(source.read_bytes())
+            with source.open("rb") as stream:
+                local_data_crc = stream_crc32c_hex(iter(lambda: stream.read(_RETRY_CHUNK), b""))
             _reuse_uploaded_object(
                 conditional,
                 object_name,
@@ -1604,10 +1610,8 @@ def check_local_copy(
             return LocalCopyCheck(target, False, REMOTE_NOT_COMMITTED)
         committed_ranks = status.committed.ranks
 
-    # P0-01：多 rank 版本单机本地目录只含本 rank 分片，缺乏全局 FQN 完整清单，
-    # 禁止未经全局证明的热副本直读（避免静默漏张量）。
-    if len(committed_ranks) > 1:
-        return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY, corrupted=False)
+    if status.committed.generation.id != target_generation:
+        return LocalCopyCheck(target, False, GENERATION_MISMATCH)
 
     local = LocalStorage(local_dir, direct_io=False)
     try:
@@ -1627,20 +1631,25 @@ def check_local_copy(
     if marker.run_id != run_id:
         return LocalCopyCheck(target, False, GENERATION_MISMATCH)
 
-    # P0-02：将单 rank 热副本与远端 L2 COMMIT 的 metadata_crc32c 强绑定，杜绝同代等长不同内容
-    only_rank = committed_ranks[0]
+    # 远端与本地记录冲突无法证明本地损坏，保留热副本。
     try:
-        remote_l2_raw = scoped_remote.read(
-            rank_commit_key(target, only_rank, target_generation)
-        )
-        remote_l2 = RankCommit.loads(remote_l2_raw.decode("utf-8"))
-    except (ObjectNotFoundError, FormatError, UnicodeDecodeError, StorageError):
-        return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY, corrupted=False)
-    if (
-        remote_l2.metadata_crc32c != commit_record.metadata_crc32c
-        or remote_l2.metadata_bytes != commit_record.metadata_bytes
-    ):
-        return LocalCopyCheck(target, False, GENERATION_MISMATCH, corrupted=True)
+        if len(committed_ranks) == 1:
+            rank = committed_ranks[0]
+            raw = scoped_remote.read(rank_commit_key(target, rank, target_generation))
+            l2 = RankCommit.loads(raw.decode("utf-8"))
+            if (
+                (l2.step, l2.rank, l2.generation) != (target, rank, target_generation)
+                or l2.metadata_crc32c != commit_record.metadata_crc32c
+                or l2.metadata_bytes != commit_record.metadata_bytes
+            ):
+                return LocalCopyCheck(target, False, GENERATION_MISMATCH)
+        else:
+            # 只读远端索引和提交记录，确认完整的张量、分片校验和与小状态。
+            global_index = open_object_version(
+                scoped_remote, target, expected_generation=target_generation
+            ).index
+    except (FormatError, ChecksumError, PlanError, UnicodeDecodeError, StorageError):
+        return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY)
 
     try:
         version = recover_version(local, target)
@@ -1648,6 +1657,25 @@ def check_local_copy(
         return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY, corrupted=True)
     except PlanError:
         return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY, corrupted=False)
+
+    if len(committed_ranks) > 1:
+        owners = {file.split("/", 1)[0] for file in _version_files(global_index)}
+        if len(owners) > 1:
+            return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY)
+        prefix = next(iter(owners), "") + "/"
+        tensors = {
+            name: replace(
+                meta,
+                shards=tuple(replace(s, file=prefix + s.file) for s in meta.shards),
+            )
+            for name, meta in version.index.tensors.items()
+        }
+        blobs = {
+            name: replace(blob, file=prefix + blob.file)
+            for name, blob in version.index.blobs.items()
+        }
+        if tensors != global_index.tensors or blobs != global_index.blobs:
+            return LocalCopyCheck(target, False, PARTIAL_LOCAL_COPY)
 
     targets = targets_for_layout(
         version.index, tp=tp, tp_rank=tp_rank, shard_dims=shard_dims
@@ -1885,11 +1913,6 @@ def load_checkpoint_version(
     """
     peer = _normalize_collective(collective, world_size)
     effective_run_id = source_run_id if source_run_id is not None else run_id
-    if effective_run_id is not None:
-        validate_run_id(effective_run_id)
-    if run_id is not None:
-        validate_run_id(run_id)
-
     # 第 1 步：选版广播（只有 rank 0 探查远端，同时广播 effective_run_id 锁定恢复轮次 — P1-03）
     discovery = (
         {
@@ -1909,9 +1932,20 @@ def load_checkpoint_version(
     if discovery["error"] is not None:
         raise discovery["error"]
     broadcast_run_id = discovery.get("run_id")
-    if effective_run_id != broadcast_run_id:
+    mismatch = LOAD_FATAL if effective_run_id != broadcast_run_id else LOAD_OK
+    try:
+        if run_id is not None:
+            validate_run_id(run_id)
+        if effective_run_id is not None:
+            validate_run_id(effective_run_id)
+    except ValueError:
+        mismatch = LOAD_FATAL + 1
+    verdict = peer.all_reduce_max_int64([mismatch])[0]
+    if verdict > LOAD_FATAL:
+        raise ValueError("invalid run_id on one or more ranks")
+    if verdict:
         raise FormatError(
-            f"rank {peer.rank}: 恢复轮次 run_id={effective_run_id!r} 与 rank 0 锁定的 "
+            "存在 rank 的恢复轮次 run_id 与 rank 0 锁定的 "
             f"{broadcast_run_id!r} 不一致，拒绝跨轮次混合恢复"
         )
     effective_run_id = broadcast_run_id

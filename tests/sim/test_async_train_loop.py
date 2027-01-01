@@ -6,7 +6,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-import s3_stub
 import sim
 
 import api as ckpt
@@ -75,7 +74,7 @@ def test_async_train_loop_matches_sync(state, tmp_path: Path) -> None:
         assert async_rep.blobs == sync_rep.blobs
 
 
-def test_async_multirank_train_loop_with_s3_and_node_comm(state, tmp_path: Path) -> None:
+def test_async_multirank_train_loop_with_s3_and_node_comm(state, tmp_path: Path, s3_config) -> None:
     """多卡：NodeComm + S3 后台上传 + 有界保留 + 对称退出收敛后可完整恢复 step 12。"""
     tp = 2
     states: list[sim.TrainingState] = []
@@ -85,14 +84,8 @@ def test_async_multirank_train_loop_with_s3_and_node_comm(state, tmp_path: Path)
         if cur.step % SAVE_EVERY == 0:
             states.append(cur.snapshot())
 
-    with s3_stub.start() as server, NodeComm(world_size=tp, base_dir=tmp_path / "comm") as comm:
-        s3_cfg = S3Config(
-            bucket="ckpt",
-            prefix="runs",
-            endpoint_url=server.endpoint_url,
-            access_key_id="k",
-            secret_access_key="s",
-        )
+    with NodeComm(world_size=tp, base_dir=tmp_path / "comm") as comm:
+        s3_cfg = S3Config(**s3_config)
         savers = [
             ckpt.AsyncSaver(
                 SaverConfig(

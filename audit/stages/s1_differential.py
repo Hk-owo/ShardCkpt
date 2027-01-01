@@ -225,6 +225,9 @@ def run(ctx: AuditContext) -> None:
         )
         shard_dims = {k: 1 for k, v in arrays.items() if v.ndim == 2}
 
+        # 独立于 split() 的 FSDP2 余数分配常量真值：131 列均分 3 份 -> [44, 44, 43]
+        embed_tp3_bounds = ((0, 44), (44, 44), (88, 43))
+
         checked = 0
         for target_tp in (1, 2, 3, 4, 5):
             for strategy in ("whole", "strided"):
@@ -242,6 +245,15 @@ def run(ctx: AuditContext) -> None:
                     for k, tensor in rep.tensors.items():
                         arr = tensor.numpy()
                         if k in shard_dims:
+                            if target_tp == 3 and k == "embed.weight":
+                                start, length = embed_tp3_bounds[tp_rank]
+                                ref_slice = arrays[k][:, start : start + length]
+                                assert arr.shape == ref_slice.shape, (
+                                    f"TP=3 rank={tp_rank} {k} 形状错误: {arr.shape} != {ref_slice.shape}"
+                                )
+                                assert arr.tobytes() == np.ascontiguousarray(ref_slice).tobytes(), (
+                                    f"TP=3 rank={tp_rank} strategy={strategy} {k} 独立余数边界不匹配"
+                                )
                             expected_slice = arrays[k][
                                 split(arrays[k].shape, shard_dims[k], tp_rank, target_tp).slices
                             ]
