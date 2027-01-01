@@ -373,6 +373,10 @@ class SnapshotManager:
                 reduced_extra=reduced_extra,
             )
 
+        # P1-01：多 rank 模式下 streak 仅随全局一致的 START/SKIP 演进，在 acquire 前清零以防单 rank 分配失败导致分歧
+        if self._collective is not None:
+            self._skipped_streak = 0
+            self._pending_clear = False
         snapshot = Snapshot(
             step=step,
             nbytes=nbytes,
@@ -380,10 +384,6 @@ class SnapshotManager:
             pool=self._pool,
             on_change=self._on_change,
         )
-        # P1-01：多 rank 模式下 streak 仅随全局一致的 START/SKIP 演进，杜绝跨 rank 分歧
-        if self._collective is not None:
-            self._skipped_streak = 0
-            self._pending_clear = False
         self._active.append(snapshot)
         self.stats.started += 1
         return Trigger(

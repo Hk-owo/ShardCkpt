@@ -159,7 +159,7 @@ def run(ctx: AuditContext) -> None:
         sync_root = case_dir / "sync"
         async_root = case_dir / "async"
 
-        cfg = SaverConfig(local_root=async_root, max_inflight=2)
+        cfg = SaverConfig(local_root=async_root, max_inflight=3)
         ckpt.start_saver(cfg)
         try:
             handles = []

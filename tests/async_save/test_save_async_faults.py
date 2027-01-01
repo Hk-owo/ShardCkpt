@@ -221,7 +221,7 @@ def test_orbax_no_overwrite_existing_preserves_committed_step(
     """对照 Orbax test_no_overwrite_existing / test_save_same_step：重复写已提交 step 必须拒绝并保留原版本。"""
     root = tmp_path / "ckpt"
     s1 = state.step_once()
-    s2 = state.step_once()
+    s2 = s1.step_once()
 
     ckpt.save_local(sim.to_device(s1, device=DEVICE), root, step=1)
     assert committed_steps(LocalStorage(root)) == [1]

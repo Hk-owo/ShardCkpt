@@ -323,10 +323,14 @@ def _make_handler(store: ObjectStore) -> type[BaseHTTPRequestHandler]:
                         (self.command, unquote(urlparse(self.path).path), headers)
                     )
             if_none_match = headers.get("If-None-Match")
-            if if_none_match == "*" and store.create_conflicts.get(key, 0) > 0:
-                store.create_conflicts[key] -= 1
-                self._error(412, "PreconditionFailed", f"{key}: concurrent create")
-                return True
+            if if_none_match == "*":
+                with store.lock:
+                    conflict = store.create_conflicts.get(key, 0) > 0
+                    if conflict:
+                        store.create_conflicts[key] -= 1
+                if conflict:
+                    self._error(412, "PreconditionFailed", f"{key}: concurrent create")
+                    return True
             if if_none_match is not None and existing_etag is not None:
                 matched = (
                     True

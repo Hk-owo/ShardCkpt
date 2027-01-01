@@ -465,9 +465,12 @@ def test_gate_rounded_chunk_oversized_reports_collectively_across_ranks() -> Non
         for _ in range(2)
     ]
     mgrs = [
-        SnapshotManager(pools[r], max_inflight=2, collective=links[r])
+        SnapshotManager(
+            pools[r], max_inflight=2, collective=links[r], collective_timeout=2.0
+        )
         for r in range(2)
     ]
+    started: list[threading.Thread] = []
     try:
         errors: list[BaseException | None] = [None, None]
 
@@ -483,6 +486,7 @@ def test_gate_rounded_chunk_oversized_reports_collectively_across_ranks() -> Non
         ]
         for t in threads:
             t.start()
+            started.append(t)
         for t in threads:
             t.join(timeout=5.0)
             assert not t.is_alive()
@@ -500,12 +504,103 @@ def test_gate_rounded_chunk_oversized_reports_collectively_across_ranks() -> Non
         ]
         for t in threads2:
             t.start()
+            started.append(t)
         for t in threads2:
             t.join(timeout=5.0)
             assert not t.is_alive()
         assert ok[0].decision is TriggerDecision.START
         assert ok[1].decision is TriggerDecision.START
     finally:
+        for t in started:
+            t.join(timeout=5.0)
+        for mgr in mgrs:
+            for snap in mgr.active:
+                if not snap.is_terminal:
+                    snap.fail("test cleanup")
+        for p in pools:
+            p.close()
+
+
+def test_gate_multirank_acquire_failure_keeps_skipped_streak_in_sync() -> None:
+    """多 rank 判定全局 START 后若单个 rank 分配器抛错，两 rank 的 skipped_streak 仍须保持一致。"""
+    import numpy as np
+
+    fail_once = {"armed": True}
+
+    def flaky_allocator(size: int) -> np.ndarray:
+        if fail_once["armed"] and size == 8192:
+            fail_once["armed"] = False
+            raise MemoryError("injected rank 1 allocation failure")
+        return np.zeros(size, dtype=np.uint8)
+
+    links = dist.ThreadedCollective.linked(2)
+    pools = [
+        PinnedBufferPool(chunk_bytes=4096, min_chunks=1, max_bytes=16384, timeout=0),
+        PinnedBufferPool(
+            chunk_bytes=4096,
+            min_chunks=1,
+            max_bytes=16384,
+            timeout=0,
+            allocator=flaky_allocator,
+        ),
+    ]
+    mgrs = [
+        SnapshotManager(
+            pools[r],
+            max_inflight=1,
+            force_after_skips=1,
+            collective=links[r],
+            collective_timeout=2.0,
+        )
+        for r in range(2)
+    ]
+    started: list[threading.Thread] = []
+
+    def run_step(step: int, nbytes: int) -> list[Any]:
+        res: list[Any] = [None, None]
+
+        def worker(r: int) -> None:
+            try:
+                res[r] = mgrs[r].trigger(step, nbytes)
+            except BaseException as exc:  # noqa: BLE001
+                res[r] = exc
+
+        threads = [threading.Thread(target=worker, args=(r,)) for r in range(2)]
+        for t in threads:
+            t.start()
+            started.append(t)
+        for t in threads:
+            t.join(timeout=5.0)
+            assert not t.is_alive()
+        return res
+
+    try:
+        # Step 1: 正常 START，两 rank 各占 1 个在途快照
+        t1 = run_step(1, 4096)
+        assert t1[0].decision is TriggerDecision.START and t1[1].decision is TriggerDecision.START
+
+        # Step 2: 在途已满 -> 两 rank 同步 SKIP（streak=1）
+        t2 = run_step(2, 4096)
+        assert t2[0].decision is TriggerDecision.SKIP and t2[1].decision is TriggerDecision.SKIP
+
+        # 结束 Step 1 快照，释放空位
+        for trig in t1:
+            trig.snapshot.d2h_done()
+            trig.snapshot.persist_ok()
+            trig.snapshot.commit_ok()
+
+        # Step 3: 全局 START，但 rank 1 扩容 8192 字节时分配器抛 MemoryError
+        t3 = run_step(3, 8192)
+        assert t3[0].decision is TriggerDecision.START
+        assert isinstance(t3[1], MemoryError)
+
+        # Step 4: rank 0 仍在途 -> 全局 INFLIGHT，两 rank 的 skipped_streak 必须一致（均为 0 -> SKIP）
+        t4 = run_step(4, 4096)
+        assert t4[0].decision is TriggerDecision.SKIP
+        assert t4[1].decision is TriggerDecision.SKIP
+    finally:
+        for t in started:
+            t.join(timeout=5.0)
         for mgr in mgrs:
             for snap in mgr.active:
                 if not snap.is_terminal:

@@ -284,13 +284,14 @@ def test_on_error_raise_next_surfaces_background_persist_failure(state, tmp_path
 
 
 def test_async_rejected_overwrite_preserves_commit(state, tmp_path):
-    tensors = _make_tensors(state.step_once())
-    ckpt.save_local(tensors, tmp_path, step=1)
+    s1 = state.step_once()
+    s2 = s1.step_once()
+    ckpt.save_local(_make_tensors(s1), tmp_path, step=1)
     before = _tree_files(tmp_path)
     saver = ckpt.start_saver(SaverConfig(local_root=tmp_path))
     try:
         with pytest.raises(CheckpointError, match="已提交"):
-            ckpt.save_async(tensors, step=1, upload=False).wait(timeout=10)
+            ckpt.save_async(_make_tensors(s2), step=1, upload=False).wait(timeout=10)
         assert not saver._discarded
     finally:
         ckpt.close_saver()

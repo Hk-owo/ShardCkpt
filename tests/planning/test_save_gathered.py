@@ -332,15 +332,19 @@ def test_dcp_save_error_propagates_across_ranks(
         def worker(rank: int) -> None:
             tensors = ckpt.load(dataset, device="cpu").tensors
             if bad and scenario == "coverage-gap":
-                # 两个 rank 都只声明前半行，rank 0 全局覆盖校验必然报 PlanError
+                # 两个 rank 声明互不重叠但总覆盖不足全量的分片，直达全局覆盖校验（shards cover）
                 first_name, first_t = next(iter(tensors.items()))
-                half = first_t.shape[0] // 2
+                quarter = max(1, first_t.shape[0] // 4)
+                start = rank * quarter
                 sources = [
                     ShardSource(
                         fqn=first_name,
                         global_shape=first_t.shape,
                         dtype=first_t.dtype,
-                        region=Region((0,) * len(first_t.shape), (half, *first_t.shape[1:])),
+                        region=Region(
+                            (start, *([0] * (len(first_t.shape) - 1))),
+                            (quarter, *first_t.shape[1:]),
+                        ),
                     )
                 ]
                 blobs = {}
@@ -374,6 +378,8 @@ def test_dcp_save_error_propagates_across_ranks(
         failed = _run_round(STEP, bad=True)
         for rank in range(world):
             assert isinstance(failed[rank], PlanError), f"rank {rank} 未收到 PlanError: {failed[rank]!r}"
+            if scenario == "coverage-gap":
+                assert "shards cover" in str(failed[rank]), str(failed[rank])
             assert not (roots[rank] / version_key(STEP) / COMMIT_FILE).exists()
 
         # collective 未被污染，后续合法保存可正常完成
